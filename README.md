@@ -57,6 +57,19 @@ On Windows, run that from the project folder after `venv\Scripts\activate`.
 Pytest uses an in-memory database, so it does not touch your `giftapp.db`.
 GitHub Actions runs the same tests on Python 3.12 for every push and pull request.
 
+## Shared festivals
+
+From the project folder, after the app can see the database:
+
+```
+python scripts/seed_festivals.py
+```
+
+This adds New Year, Lunar New Year, Valentine's Day, Mother's Day, Father's Day,
+Dragon Boat Festival, Mid-Autumn Festival, Halloween, Thanksgiving, and Christmas
+for 2026 and 2027. Fixed dates are one repeating row. Moving dates are one row
+per year. Running the script again does not create duplicates.
+
 ## Logging in from Postman (once auth.py is written)
 
 1. `POST /api/register/` with `{"email": "...", "password": "...", "name": "..."}`
