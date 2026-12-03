@@ -97,7 +97,7 @@ per year. Running the script again does not create duplicates.
 
 ## Calling the API
 
-`docs/API.md` lists every route, body, and error. `docs/postman_collection.json`
+`docs/Gift_App_API.pdf` is the contract to send to the frontend. `docs/API.md` is the same API in Markdown. `docs/postman_collection.json`
 walks the main story: register, login, profile, friend request, accept, wishlist,
 claim, contact, gift, budget, special day, event, invite, accept, suggestions.
 
