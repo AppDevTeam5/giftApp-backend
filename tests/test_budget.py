@@ -44,63 +44,57 @@ def test_budget_totals_per_person_and_over_budget_flags(client, register_and_log
         return body(response)
 
     idea = add_gift(alex, "Someday", 999, "idea", None)
-    assert "person_over_budget" not in idea
+    assert "over_budget" not in idea
     assert idea["date"] is None
 
     # Spent equal to the budget is not over budget.
     exact = add_gift(alex, "Scarf", 40, "bought", this_year)
-    assert exact["person_over_budget"] is False
-    assert exact["over_yearly_budget"] is False
+    assert "over_budget" not in exact
     assert exact["person"]["name"] == "Alex"
 
     over_person = add_gift(alex, "Book", 10, "given", this_year)
-    assert over_person["person_over_budget"] is True
-    assert over_person["over_yearly_budget"] is False
+    assert over_person["over_budget"] is True
 
     over_year = add_gift(blake, "Tickets", 60, "bought", this_year)
-    assert over_year["person_over_budget"] is False
-    assert over_year["over_yearly_budget"] is True
+    assert over_year["over_budget"] is True
 
     summary = body(client.get("/api/budget/", headers=headers))
     assert summary["year"] == today.year
     assert summary["yearly_budget"] == 100
     assert summary["spent"] == 110
     assert summary["remaining"] == -10
-    assert summary["over_budget"] is True
+    assert "over_budget" not in summary
     assert [row["person"]["name"] for row in summary["people"]] == ["Blake", "Alex", "Cam"]
+    assert summary["people"][0]["person"] == {"id": blake, "name": "Blake"}
 
     by_name = {row["person"]["name"]: row for row in summary["people"]}
     assert by_name["Alex"]["budget"] == 40
     assert by_name["Alex"]["spent"] == 50
     assert by_name["Alex"]["remaining"] == -10
-    assert by_name["Alex"]["over_budget"] is True
+    assert "over_budget" not in by_name["Alex"]
     assert by_name["Blake"]["budget"] is None
     assert by_name["Blake"]["spent"] == 60
     assert by_name["Blake"]["remaining"] is None
-    assert by_name["Blake"]["over_budget"] is False
     assert by_name["Cam"]["spent"] == 0
     assert by_name["Cam"]["remaining"] == 20
-    assert by_name["Cam"]["over_budget"] is False
 
     old = add_gift(alex, "Last year", 70, "bought", last_year)
-    assert old["over_yearly_budget"] is False
+    assert old["over_budget"] is True
     unchanged = body(client.get("/api/budget/?year=%s" % today.year, headers=headers))
     assert unchanged["spent"] == 110
 
     previous = body(client.get("/api/budget/?year=%s" % (today.year - 1), headers=headers))
     assert previous["spent"] == 70
     assert previous["remaining"] == 30
-    assert previous["over_budget"] is False
     previous_names = [row["person"]["name"] for row in previous["people"]]
     assert previous_names == ["Alex", "Cam"]
-    assert previous["people"][0]["over_budget"] is True
 
     deleted = client.delete("/api/gifts/%s/" % over_year["id"], headers=headers)
     assert_status(deleted, 200)
     after = body(client.get("/api/budget/", headers=headers))
     assert after["spent"] == 50
     assert after["remaining"] == 50
-    assert after["over_budget"] is False
+    assert "over_budget" not in after
     assert [row["person"]["name"] for row in after["people"]] == ["Alex", "Cam"]
 
 
@@ -123,8 +117,7 @@ def test_bought_gift_without_a_date_counts_today(client, register_and_login):
     assert_status(created, 201)
     gift = body(created)
     assert gift["date"] == datetime.date.today().isoformat()
-    assert gift["person_over_budget"] is True
-    assert gift["over_yearly_budget"] is True
+    assert gift["over_budget"] is True
 
     idea = body(client.post(
         "/api/people/%s/gifts/" % person["id"],
@@ -189,4 +182,4 @@ def test_gift_and_year_validation(client, register_and_login):
     default = body(client.get("/api/budget/", headers=ada))
     assert default["year"] == datetime.date.today().year
     assert default["spent"] == 0
-    assert default["over_budget"] is False
+    assert "over_budget" not in default

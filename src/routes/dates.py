@@ -2,11 +2,11 @@
 Birthday and festival reminders.  Owner: Alya
 
 Routes:
-  GET    /api/upcoming/?days=30     birthdays (friends + saved people), special days
-                                    and events I'm going to, soonest first
-  GET    /api/special-days/         festivals + my personal dates
-  POST   /api/special-days/         add a personal date {name, date, recurring}
-  DELETE /api/special-days/<id>/    delete one of my dates
+  GET    /api/upcoming/?days=30          entries from today, soonest first
+  GET    /api/calendar/?start=&end=      entries in a date range
+  GET    /api/special-days/              festivals + my personal dates
+  POST   /api/special-days/              add a personal date {name, date, repeats_yearly}
+  DELETE /api/special-days/<id>/         delete one of my dates
 
 Festivals are added ahead of time by scripts/seed_festivals.py.
 """
@@ -16,7 +16,7 @@ import datetime
 from flask import Blueprint, request
 from sqlalchemy import or_
 
-from db import SpecialDay, db
+from db import SpecialDay, db, format_utc
 from utils import check_strings, failure_response, get_body, get_current_user, success_response
 
 dates_bp = Blueprint("dates", __name__)
@@ -56,6 +56,131 @@ def next_occurrence(special_day, today):
     return special_day.date
 
 
+def my_events(user):
+    """
+    Events this user hosts, plus events they marked going or maybe.
+
+    A surprise whose honoree is this user is left out.
+    """
+    invited = [
+        invitation.event
+        for invitation in user.invitations
+        if invitation.status in ("going", "maybe") and not invitation.event.hidden_from(user)
+    ]
+    return list(user.hosted_events) + invited
+
+
+def entry(kind, title, when, days_left=None, **extra):
+    """
+    One calendar row. days_left is included only for /api/upcoming/.
+    """
+    data = {
+        "type": kind,
+        "date": when.isoformat(),
+        "title": title,
+    }
+    if days_left is not None:
+        data["days_left"] = days_left
+    data.update(extra)
+    return data
+
+
+def birthday_entry(person, when, today, include_days_left):
+    """
+    A contact's birthday. turning is null when the birth year is unknown.
+    """
+    info = person.profile()
+    turning = None
+    if info["birth_year"] is not None:
+        turning = when.year - info["birth_year"]
+    days_left = (when - today).days if include_days_left else None
+    return entry(
+        "birthday",
+        "%s's birthday" % info["name"],
+        when,
+        days_left,
+        person_id=person.id,
+        turning=turning,
+    )
+
+
+def special_day_entry(special_day, when, today, include_days_left):
+    """
+    A festival or a personal special day
+    """
+    kind = "festival" if special_day.user_id is None else "special_day"
+    days_left = (when - today).days if include_days_left else None
+    return entry(
+        kind,
+        special_day.name,
+        when,
+        days_left,
+        special_day_id=special_day.id,
+    )
+
+
+def event_entry(event, today, include_days_left):
+    """
+    An event on the date of its UTC start time
+    """
+    when = event.starts_at.date()
+    days_left = (when - today).days if include_days_left else None
+    return entry(
+        "event",
+        event.title,
+        when,
+        days_left,
+        event_id=event.id,
+        starts_at=format_utc(event.starts_at),
+    )
+
+
+def collect_entries(user, start, end, include_days_left):
+    """
+    Birthdays, special days, festivals and events whose date is inside
+    start..end, sorted by date
+    """
+    today = datetime.date.today()
+    items = []
+
+    for person in user.people:
+        info = person.profile()
+        if include_days_left:
+            when = next_yearly(info["birth_month"], info["birth_day"], today)
+            if start <= when <= end:
+                items.append(birthday_entry(person, when, today, True))
+        else:
+            year = start.year
+            while year <= end.year:
+                when = safe_date(year, info["birth_month"], info["birth_day"])
+                if start <= when <= end:
+                    items.append(birthday_entry(person, when, today, False))
+                year += 1
+
+    for special_day in visible_special_days(user):
+        if include_days_left:
+            when = next_occurrence(special_day, today)
+            if start <= when <= end:
+                items.append(special_day_entry(special_day, when, today, True))
+        elif special_day.recurring:
+            year = start.year
+            while year <= end.year:
+                when = safe_date(year, special_day.date.month, special_day.date.day)
+                if start <= when <= end:
+                    items.append(special_day_entry(special_day, when, today, False))
+                year += 1
+        elif start <= special_day.date <= end:
+            items.append(special_day_entry(special_day, special_day.date, today, False))
+
+    for event in my_events(user):
+        when = event.starts_at.date()
+        if start <= when <= end:
+            items.append(event_entry(event, today, include_days_left))
+
+    items.sort(key=lambda item: (item["date"], item["title"]))
+    return items
+
+
 def visible_special_days(user):
     """
     The user's own special days plus the shared festivals (user_id is None)
@@ -73,7 +198,7 @@ def get_upcoming():
     """
     Everything coming up in the next `days` days (default 30), soonest first:
     contacts' birthdays, special days and festivals, and events I host or
-    accepted an invitation to
+    RSVPed going or maybe
     """
     # Logged in?
     user = get_current_user()
@@ -94,44 +219,35 @@ def get_upcoming():
 
     today = datetime.date.today()
     last_day = today + datetime.timedelta(days=days)
-    items = []
+    return success_response(
+        {"entries": collect_entries(user, today, last_day, include_days_left=True)}
+    )
 
-    def add(kind, name, when, **extra):
-        """Adds one item to the list if it falls inside the window"""
-        if today <= when <= last_day:
-            items.append(
-                {
-                    "kind": kind,
-                    "name": name,
-                    "date": when.isoformat(),
-                    "days_left": (when - today).days,
-                    **extra,
-                }
-            )
 
-    # Birthdays of my contacts (friends on the app are contacts too)
-    for person in user.people:
-        info = person.profile()
-        when = next_yearly(info["birth_month"], info["birth_day"], today)
-        add("birthday", "%s's birthday" % info["name"], when, person_id=person.id)
+@dates_bp.route("/api/calendar/")
+def get_calendar():
+    """
+    The same entries as upcoming, for an inclusive start and end date.
+    days_left is not included.
+    """
+    user = get_current_user()
+    if user is None:
+        return failure_response("Invalid or expired session token", 401)
 
-    # My special days and the shared festivals
-    for special_day in visible_special_days(user):
-        kind = "festival" if special_day.user_id is None else "special_day"
-        add(kind, special_day.name, next_occurrence(special_day, today),
-            special_day_id=special_day.id)
-
-    # Events I host or said yes to
-    accepted = [
-        invitation.event
-        for invitation in user.invitations
-        if invitation.status == "accepted"
-    ]
-    for event in user.hosted_events + accepted:
-        add("event", event.title, event.starts_at.date(), event_id=event.id)
-
-    items.sort(key=lambda item: item["date"])
-    return success_response({"upcoming": items})
+    start_text = request.args.get("start")
+    end_text = request.args.get("end")
+    if not start_text or not end_text:
+        return failure_response("Missing start or end", 400)
+    try:
+        start = datetime.date.fromisoformat(start_text)
+        end = datetime.date.fromisoformat(end_text)
+    except (TypeError, ValueError):
+        return failure_response("start and end must be YYYY-MM-DD", 400)
+    if start > end:
+        return failure_response("start must be on or before end", 400)
+    return success_response(
+        {"entries": collect_entries(user, start, end, include_days_left=False)}
+    )
 
 
 @dates_bp.route("/api/special-days/")
@@ -153,7 +269,7 @@ def get_special_days():
 def create_special_day():
     """
     Adds a personal date for the logged-in user.
-    name and date ("YYYY-MM-DD") are required; recurring defaults to true.
+    name and date ("YYYY-MM-DD") are required; repeats_yearly defaults to true.
     """
     # Logged in?
     user = get_current_user()
@@ -164,7 +280,7 @@ def create_special_day():
     body = get_body()
     name = body.get("name")
     date_text = body.get("date")
-    recurring = body.get("recurring", True)
+    recurring = body.get("repeats_yearly", True)
     string_error = check_strings(body, ["name"])
     if string_error:
         return failure_response(string_error, 400)
@@ -177,7 +293,7 @@ def create_special_day():
     except (TypeError, ValueError):
         return failure_response("date must be YYYY-MM-DD", 400)
     if not isinstance(recurring, bool):
-        return failure_response("recurring must be true or false", 400)
+        return failure_response("repeats_yearly must be true or false", 400)
 
     # All checks passed --> create the row
     special_day = SpecialDay(user_id=user.id, name=name, date=date, recurring=recurring)

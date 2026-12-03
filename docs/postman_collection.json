@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Gift App main story",
-    "description": "Register two people, become friends, claim a wishlist item, record a gift, check the budget, add a special day, host an event, and ask for suggestions.\n\nSet base_url (default http://localhost:8000). Responses are JSON with Content-Type text/html, so the scripts parse the body as text.\n\nSuggestion requests need LLM_API_KEY and LLM_MODEL. Without them the last two requests return 503, and the earlier steps still succeed.\n\nRun the folder from top to bottom. Each step saves the ids and tokens the next step uses.",
+    "description": "Register two people, become friends, claim a wishlist item, record a gift, check the budget, add a special day, host an event, and ask for suggestions.\n\nSet base_url (default http://localhost:8000). Responses are JSON with Content-Type application/json.\n\nSuggestion requests need LLM_API_KEY and LLM_MODEL. Without them the last two requests return 503, and the earlier steps still succeed.\n\nRun the folder from top to bottom. Each step saves the ids and tokens the next step uses.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -315,7 +315,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"name\": \"Graduation\",\n  \"date\": \"2027-05-20\",\n  \"recurring\": false\n}"
+          "raw": "{\n  \"name\": \"Graduation\",\n  \"date\": \"2027-05-20\",\n  \"repeats_yearly\": false\n}"
         },
         "url": "{{base_url}}/api/special-days/"
       }
@@ -343,7 +343,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"title\": \"Dinner\",\n  \"starts_at\": \"2027-09-01T19:00:00\",\n  \"location\": \"Ada's\"\n}"
+          "raw": "{\n  \"title\": \"Dinner\",\n  \"starts_at\": \"2027-09-01T19:00:00Z\",\n  \"location\": \"Ada's\"\n}"
         },
         "url": "{{base_url}}/api/events/"
       }
@@ -369,38 +369,13 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"user_id\": {{grace_id}}\n}"
+          "raw": "{\n  \"user_ids\": [{{grace_id}}]\n}"
         },
         "url": "{{base_url}}/api/events/{{event_id}}/invitations/"
       }
     },
     {
-      "name": "Grace's invitations",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "var data = JSON.parse(pm.response.text());",
-              "var eventId = String(pm.collectionVariables.get('event_id'));",
-              "var invitation = data.invitations.find(function (row) { return String(row.event.id) === eventId; });",
-              "pm.test('dinner is listed', function () { pm.expect(invitation).to.be.ok; });",
-              "pm.collectionVariables.set('invitation_id', invitation.id);"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "GET",
-        "header": [
-          {"key": "Authorization", "value": "Bearer {{grace_token}}"}
-        ],
-        "url": "{{base_url}}/api/invitations/?status=pending"
-      }
-    },
-    {
-      "name": "Grace accepts the dinner",
+      "name": "Grace RSVPs going",
       "event": [
         {
           "listen": "test",
@@ -410,7 +385,7 @@
               "var data = JSON.parse(pm.response.text());",
               "pm.test('going', function () {",
               "  pm.response.to.have.status(200);",
-              "  pm.expect(data.status).to.eql('accepted');",
+              "  pm.expect(data.status).to.eql('going');",
               "});"
             ]
           }
@@ -419,9 +394,14 @@
       "request": {
         "method": "POST",
         "header": [
+          {"key": "Content-Type", "value": "application/json"},
           {"key": "Authorization", "value": "Bearer {{grace_token}}"}
         ],
-        "url": "{{base_url}}/api/invitations/{{invitation_id}}/accept/"
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"going\"\n}"
+        },
+        "url": "{{base_url}}/api/events/{{event_id}}/rsvp/"
       }
     },
     {
@@ -433,7 +413,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('gift suggestions returned or the model is unavailable', function () {",
-              "  pm.expect([201, 503]).to.include(pm.response.code);",
+              "  pm.expect([200, 429, 503]).to.include(pm.response.code);",
               "});"
             ]
           }
@@ -461,7 +441,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('event suggestions returned or the model is unavailable', function () {",
-              "  pm.expect([201, 503]).to.include(pm.response.code);",
+              "  pm.expect([200, 429, 503]).to.include(pm.response.code);",
               "});"
             ]
           }

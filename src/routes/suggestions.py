@@ -25,7 +25,7 @@ from urllib.parse import quote_plus
 
 from flask import Blueprint
 
-from db import Gift, Person, Suggestion, datetime_to_str, db
+from db import Gift, Person, Suggestion, db, format_utc
 from llm import LlmError, LlmTimeout, complete
 from routes.budget import spent
 from routes.events import get_my_event
@@ -112,12 +112,16 @@ def parse_ideas(text):
 
 def suggestion_json(row):
     """
-    The API form of one suggestion. Gift ideas include shopping links.
+    The suggestion as the API returns it
     """
-    data = row.serialize()
-    if row.type == "gift":
-        data["shopping_links"] = shopping_links(row.title)
-    return data
+    return {
+        "id": row.id,
+        "type": row.type,
+        "title": row.title,
+        "price": round(row.price, 2) if row.price is not None else None,
+        "reason": row.reason,
+        "status": row.status,
+    }
 
 
 def start_of_today():
@@ -245,7 +249,7 @@ def event_context(event):
         "title": event.title,
         "location": event.location,
         "description": event.description,
-        "starts_at": datetime_to_str(event.starts_at),
+        "starts_at": format_utc(event.starts_at),
         "accepted_guests": guests,
     }
 
@@ -360,7 +364,7 @@ def suggest_for_person(person_id):
     if error:
         return error
     rows = store_ideas(user, ideas, "gift", person_id=person.id)
-    return success_response({"suggestions": [suggestion_json(row) for row in rows]}, 201)
+    return success_response({"suggestions": [suggestion_json(row) for row in rows]})
 
 
 @suggestions_bp.route("/api/events/<int:event_id>/suggestions/", methods=["POST"])
@@ -390,7 +394,7 @@ def suggest_for_event(event_id):
     if error:
         return error
     rows = store_ideas(user, ideas, "event", event_id=event.id)
-    return success_response({"suggestions": [suggestion_json(row) for row in rows]}, 201)
+    return success_response({"suggestions": [suggestion_json(row) for row in rows]})
 
 
 @suggestions_bp.route("/api/suggestions/<int:suggestion_id>/", methods=["PATCH"])

@@ -92,7 +92,7 @@ def test_profile_hobbies_must_be_a_string(client, register_and_login):
 
 def test_friend_card_depends_on_the_relationship(client, register_and_login):
     """
-    Strangers see the name only; friends see the card without email or budget
+    Strangers see id and name. Friends see the full card, including email and budget.
     """
     ada = register_and_login(
         name="Ada",
@@ -111,31 +111,27 @@ def test_friend_card_depends_on_the_relationship(client, register_and_login):
     )
 
     stranger = body(client.get("/api/users/%s/" % grace_id, headers=ada))
-    assert stranger == {"id": grace_id, "name": "Grace", "friend_status": None}
+    assert stranger == {"id": grace_id, "name": "Grace"}
 
     sent = client.post("/api/friends/requests/", json={"user_id": grace_id}, headers=ada)
     assert_status(sent, 201)
     pending = body(client.get("/api/users/%s/" % grace_id, headers=ada))
-    assert pending["friend_status"] == "request_sent"
-    assert "email" not in pending
-    assert "hobbies" not in pending
+    assert pending == {"id": grace_id, "name": "Grace"}
     received = body(client.get("/api/users/%s/" % ada_id, headers=grace))
-    assert received["friend_status"] == "request_received"
+    assert received == {"id": ada_id, "name": "Ada"}
 
     client.post("/api/friends/requests/%s/accept/" % body(sent)["id"], headers=grace)
     card = body(client.get("/api/users/%s/" % grace_id, headers=ada))
-    assert card["friend_status"] == "friends"
     assert card["name"] == "Grace"
+    assert card["email"] == "grace@example.com"
     assert card["mbti"] == "INTP"
     assert card["hobbies"] == "Compilers"
     assert card["additional_info"] == "Navy"
+    assert card["yearly_budget"] == 400
     assert card["birth_month"] == 1
-    assert "email" not in card
-    assert "yearly_budget" not in card
 
     myself = body(client.get("/api/users/%s/" % ada_id, headers=ada))
     assert myself["email"] == "ada@example.com"
-    assert "friend_status" not in myself
 
     missing = client.get("/api/users/9999/", headers=ada)
     assert_status(missing, 404)

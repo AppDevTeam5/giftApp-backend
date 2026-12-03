@@ -13,7 +13,7 @@ from flask import Blueprint
 
 from db import User, db
 from routes.auth import is_valid_birthday
-from routes.friends import are_friends, friend_status
+from routes.friends import are_friends
 from utils import check_strings, failure_response, get_body, get_current_user, success_response
 
 profile_bp = Blueprint("profile", __name__)
@@ -31,22 +31,6 @@ EDITABLE_FIELDS = [
 
 
 # ---------- helper functions ----------
-
-
-def friend_card(user):
-    """
-    What a friend may see: the profile, but not the email or the budget
-    """
-    return {
-        "id": user.id,
-        "name": user.name,
-        "birth_month": user.birth_month,
-        "birth_day": user.birth_day,
-        "birth_year": user.birth_year,
-        "mbti": user.mbti,
-        "hobbies": user.hobbies,
-        "additional_info": user.additional_info,
-    }
 
 
 # ---------- routes ----------
@@ -102,7 +86,7 @@ def update_me():
 def get_user_card(user_id):
     """
     Another user's friend card. Friends see the full card;
-    anyone else sees only the name. Includes how they relate to me.
+    anyone else sees only id and name.
     """
     user = get_current_user()
     if user is None:
@@ -115,8 +99,5 @@ def get_user_card(user_id):
         return success_response(user.serialize())
 
     if are_friends(user, other):
-        card = friend_card(other)
-    else:
-        card = other.simple_serialize()
-    card["friend_status"] = friend_status(user, other)
-    return success_response(card)
+        return success_response(other.serialize())
+    return success_response(other.simple_serialize())

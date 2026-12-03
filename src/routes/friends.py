@@ -55,21 +55,6 @@ def get_friends(user):
     return [row.other_user(user) for row in rows]
 
 
-def friend_status(user, other):
-    """
-    How `other` relates to `user`, for showing the right button in the app:
-    "friends", "request_sent", "request_received", or None
-    """
-    row = find_relationship(user, other)
-    if row is None:
-        return None
-    if row.status == "accepted":
-        return "friends"
-    if row.requester_id == user.id:
-        return "request_sent"
-    return "request_received"
-
-
 def link_contact(owner, friend):
     """
     Makes sure `owner` has a contact (Person) linked to `friend`'s account.
@@ -130,7 +115,7 @@ def unlink_contact(owner, friend):
 
 def remove_invitations_between(user_a, user_b):
     """
-    Deletes pending and accepted invitations between two users, both ways.
+    Deletes pending, going, and maybe invitations between two users, both ways.
     A declined invitation is left as history; that guest can no longer open the event.
     """
     for host, guest in ((user_a, user_b), (user_b, user_a)):
@@ -140,7 +125,7 @@ def remove_invitations_between(user_a, user_b):
         Invitation.query.filter(
             Invitation.event_id.in_(event_ids),
             Invitation.receiver_id == guest.id,
-            Invitation.status.in_(["pending", "accepted"]),
+            Invitation.status.in_(["pending", "going", "maybe"]),
         ).delete(synchronize_session=False)
 
 
@@ -264,14 +249,13 @@ def decline_friend_request(request_id):
 
     db.session.delete(row)
     db.session.commit()
-    return success_response({"message": "Friend request declined"})
+    return success_response({"message": "Declined"})
 
 
 @friends_bp.route("/api/friends/")
 def list_friends():
     """
-    The logged-in user's friends, with the id of the linked contact
-    (used to open their gifts and budget)
+    The logged-in user's friends
     """
     user = get_current_user()
     if user is None:
@@ -279,14 +263,12 @@ def list_friends():
 
     friends = []
     for friend in get_friends(user):
-        contact = Person.query.filter_by(user_id=user.id, linked_user_id=friend.id).first()
         friends.append(
             {
                 "id": friend.id,
                 "name": friend.name,
                 "birth_month": friend.birth_month,
                 "birth_day": friend.birth_day,
-                "person_id": contact.id if contact is not None else None,
             }
         )
     friends.sort(key=lambda f: f["name"].lower())
@@ -298,8 +280,8 @@ def remove_friend(friend_id):
     """
     Ends a friendship. Both linked contacts become manual contacts,
     keeping their gifts and budgets, and any claims either user made on the
-    other's wishlist are released. Pending and accepted invitations between
-    them are deleted.
+    other's wishlist are released. Pending, going, and maybe invitations
+    between them are deleted.
     """
     user = get_current_user()
     if user is None:
@@ -319,7 +301,7 @@ def remove_friend(friend_id):
     release_claims(friend, user)
     remove_invitations_between(user, friend)
     db.session.commit()
-    return success_response({"message": "Friend removed"})
+    return success_response({"message": "Removed"})
 
 
 @friends_bp.route("/api/users/search/")
@@ -347,9 +329,6 @@ def search_users():
     )
     return success_response(
         {
-            "users": [
-                {**other.simple_serialize(), "friend_status": friend_status(user, other)}
-                for other in results
-            ]
+            "users": [other.simple_serialize() for other in results]
         }
     )

@@ -115,7 +115,7 @@ def test_claim_visibility_and_double_claim(client, register_and_login):
     assert_status(missing_item, 404)
 
     before = body(client.get("/api/users/%s/wishlist/" % ada_id, headers=grace))
-    assert before["owner"] == {"id": ada_id, "name": "Ada"}
+    assert set(before) == {"items"}
     assert before["items"][0]["claim"] is None
     # The owner still has no claim field, including through the friend URL.
     own_list = body(client.get("/api/users/%s/wishlist/" % ada_id, headers=ada))
@@ -124,6 +124,12 @@ def test_claim_visibility_and_double_claim(client, register_and_login):
     claimed = client.post("/api/wishlist/%s/claim/" % item_id, headers=grace)
     assert_status(claimed, 200)
     assert body(claimed)["claim"] == "by_you"
+    grace_people = body(client.get("/api/people/", headers=grace))["people"]
+    contact = body(client.get("/api/people/%s/" % grace_people[0]["id"], headers=grace))
+    bought = [gift for gift in contact["gifts"] if gift["name"] == "Camera"]
+    assert len(bought) == 1
+    assert bought[0]["status"] == "bought"
+    assert bought[0]["date"] == datetime.date.today().isoformat()
 
     grace_view = body(client.get("/api/users/%s/wishlist/" % ada_id, headers=grace))
     mia_view = body(client.get("/api/users/%s/wishlist/" % ada_id, headers=mia))

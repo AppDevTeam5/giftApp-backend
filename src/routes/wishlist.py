@@ -15,10 +15,12 @@ Routes (all need a logged-in user):
   DELETE /api/wishlist/<id>/claim/    take back my claim
 """
 
+import datetime
+
 from flask import Blueprint
 
-from db import User, WishlistItem, db
-from routes.friends import are_friends
+from db import Gift, Person, User, WishlistItem, db
+from routes.friends import are_friends, link_contact
 from utils import check_strings, failure_response, get_body, get_current_user, success_response
 
 wishlist_bp = Blueprint("wishlist", __name__)
@@ -189,15 +191,17 @@ def get_users_wishlist(owner_id):
     if owner.id != user.id and not are_friends(user, owner):
         return failure_response("You can only see your friends' wishlists", 403)
 
-    return success_response({"owner": owner.simple_serialize(), "items": items_for(owner, user)})
+    return success_response({"items": items_for(owner, user)})
 
 
 @wishlist_bp.route("/api/wishlist/<int:item_id>/claim/", methods=["POST"])
 def claim_item(item_id):
     """
     Claims a friend's wishlist item ("I'll get this").
+
     The update only succeeds if nobody has claimed it yet, so if two friends
-    claim at the same moment, only the first one wins.
+    claim at the same moment, only the first one wins. The claim also adds a
+    bought gift on my contact for that friend, so it counts in my budget.
     """
     user = get_current_user()
     if user is None:
@@ -214,10 +218,24 @@ def claim_item(item_id):
     rows_changed = WishlistItem.query.filter_by(id=item.id, claimed_by_id=None).update(
         {"claimed_by_id": user.id}
     )
-    db.session.commit()
     if rows_changed == 0:
+        db.session.rollback()
         return failure_response("Someone already claimed this item", 409)
 
+    contact = Person.query.filter_by(user_id=user.id, linked_user_id=item.user_id).first()
+    if contact is None:
+        contact = link_contact(user, item.owner)
+    db.session.add(
+        Gift(
+            person_id=contact.id,
+            name=item.name,
+            price=item.price,
+            status="bought",
+            url=item.url,
+            date=datetime.date.today(),
+        )
+    )
+    db.session.commit()
     db.session.refresh(item)
     return success_response(item.serialize_for(user))
 
