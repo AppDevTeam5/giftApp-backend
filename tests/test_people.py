@@ -88,6 +88,21 @@ def test_manual_contact_crud(client, register_and_login):
     assert [person["name"] for person in body(client.get("/api/people/", headers=ada))["people"]] == ["Sam"]
 
 
+def test_contact_text_fields_must_be_strings(client, register_and_login):
+    """
+    A list or number in a text field is a 400, not a database crash
+    """
+    headers = register_and_login()
+    response = client.post(
+        "/api/people/",
+        json={"name": ["Sam"], "birth_month": 1, "birth_day": 2, "hobbies": ["tea"]},
+        headers=headers,
+    )
+    assert_status(response, 400)
+    assert "string" in body(response)["error"]
+    assert body(client.get("/api/people/", headers=headers))["people"] == []
+
+
 def test_linked_contact_uses_the_friend_profile_and_locks_it(client, register_and_login):
     """
     A linked contact follows the friend's card. Only budget and relationship can change.

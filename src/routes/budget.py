@@ -18,7 +18,7 @@ import datetime
 from flask import Blueprint, request
 
 from db import GIFT_STATUSES, Gift, Person, db
-from utils import failure_response, get_body, get_current_user, success_response
+from utils import check_strings, failure_response, get_body, get_current_user, success_response
 
 budget_bp = Blueprint("budget", __name__)
 
@@ -36,7 +36,10 @@ def check_gift_fields(body):
     otherwise (None, parsed_date) where parsed_date is a date, None, or
     "not sent" if the body has no date field.
     """
-    if "name" in body and not body["name"]:
+    string_error = check_strings(body, ["name", "url"])
+    if string_error:
+        return string_error, None
+    if "name" in body and isinstance(body["name"], str) and not body["name"].strip():
         return "name cannot be empty", None
 
     price = body.get("price")
@@ -156,7 +159,9 @@ def add_gift(person_id):
         return failure_response("Contact not found")
 
     body = get_body()
-    if not body.get("name"):
+    if not body.get("name") or (
+        isinstance(body.get("name"), str) and not body.get("name").strip()
+    ):
         return failure_response("Missing name", 400)
     error, date = check_gift_fields(body)
     if error:

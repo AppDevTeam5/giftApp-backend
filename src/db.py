@@ -18,6 +18,15 @@ def date_to_str(value):
     """
     return value.isoformat() if value is not None else None
 
+
+def datetime_to_str(value):
+    """
+    Turns a datetime into "YYYY-MM-DDTHH:MM:SS" local time, with no zone suffix
+    """
+    if value is None:
+        return None
+    return value.strftime("%Y-%m-%dT%H:%M:%S")
+
 class User(db.Model):
     """
     An account plus the user's own profile ("friend card"),
@@ -405,7 +414,7 @@ class Event(db.Model):
         return {
             "id": self.id,
             "title": self.title,
-            "starts_at": date_to_str(self.starts_at),
+            "starts_at": datetime_to_str(self.starts_at),
         }
 
     def serialize(self):

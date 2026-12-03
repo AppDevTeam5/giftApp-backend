@@ -160,15 +160,6 @@ def test_upcoming_day_bounds(client, register_and_login):
     assert body(negative)["error"] == "days must be a number from 0 to 366"
 
 
-@pytest.mark.xfail(
-    reason=(
-        "BUG: an invalid ?days= is silently treated as 30. Flask's "
-        "request.args.get(..., type=int) returns the default when conversion "
-        "fails, so the None check never runs. ?days=abc, an empty value and "
-        "3.5 all do this. Phase 2 should return 400."
-    ),
-    strict=True,
-)
 @pytest.mark.parametrize("value", ["abc", "", "3.5"])
 def test_upcoming_rejects_invalid_days(client, register_and_login, value):
     """

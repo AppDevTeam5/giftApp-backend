@@ -73,6 +73,20 @@ def test_owner_wishlist_crud_hides_claims(client, register_and_login):
     assert_status(gone, 404)
 
 
+def test_wishlist_text_fields_must_be_strings(client, register_and_login):
+    """
+    url and note have to be strings
+    """
+    headers = register_and_login()
+    response = client.post(
+        "/api/wishlist/",
+        json={"name": "Pen", "url": 12, "note": ["blue"]},
+        headers=headers,
+    )
+    assert_status(response, 400)
+    assert body(client.get("/api/wishlist/", headers=headers))["items"] == []
+
+
 def test_claim_visibility_and_double_claim(client, register_and_login):
     """
     Friends see by_you or by_someone; a second claim is a 409; the owner sees neither

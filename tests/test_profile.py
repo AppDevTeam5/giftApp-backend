@@ -2,8 +2,6 @@
 The logged-in user's profile and other users' friend cards.
 """
 
-import pytest
-
 from helpers import assert_status, body, me
 
 
@@ -73,13 +71,6 @@ def test_profile_rejects_empty_name_bad_birthday_and_bad_budget(client, register
     assert profile["yearly_budget"] == 0
 
 
-@pytest.mark.xfail(
-    reason=(
-        "BUG: a non-string name is coerced and saved (123 becomes \"123\") "
-        "instead of a 400. Phase 2 should require string fields to be strings."
-    ),
-    strict=True,
-)
 def test_profile_name_must_be_a_string(client, register_and_login):
     """
     A numeric name is rejected
@@ -90,13 +81,6 @@ def test_profile_name_must_be_a_string(client, register_and_login):
     assert me(client, headers)["name"] == "Ada"
 
 
-@pytest.mark.xfail(
-    reason=(
-        "BUG: a non-string hobbies value is written to SQLite and the request "
-        "crashes (500) instead of returning 400. Phase 2 should reject it."
-    ),
-    strict=True,
-)
 def test_profile_hobbies_must_be_a_string(client, register_and_login):
     """
     A list of hobbies is rejected instead of crashing
