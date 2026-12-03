@@ -1,0 +1,484 @@
+{
+  "info": {
+    "name": "Gift App main story",
+    "description": "Register two people, become friends, claim a wishlist item, record a gift, check the budget, add a special day, host an event, and ask for suggestions.\n\nSet base_url (default http://localhost:8000). Responses are JSON with Content-Type text/html, so the scripts parse the body as text.\n\nSuggestion requests need LLM_API_KEY and LLM_MODEL. Without them the last two requests return 503, and the earlier steps still succeed.\n\nRun the folder from top to bottom. Each step saves the ids and tokens the next step uses.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {"key": "base_url", "value": "http://localhost:8000"},
+    {"key": "ada_token", "value": ""},
+    {"key": "grace_token", "value": ""},
+    {"key": "ada_id", "value": ""},
+    {"key": "grace_id", "value": ""},
+    {"key": "request_id", "value": ""},
+    {"key": "wishlist_id", "value": ""},
+    {"key": "person_id", "value": ""},
+    {"key": "event_id", "value": ""},
+    {"key": "invitation_id", "value": ""}
+  ],
+  "item": [
+    {
+      "name": "Register Ada",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('Ada is registered', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('ada_token', data.session_token);",
+              "pm.collectionVariables.set('ada_id', data.user.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"ada@example.com\",\n  \"password\": \"secret123\",\n  \"name\": \"Ada\",\n  \"birth_month\": 12,\n  \"birth_day\": 10\n}"
+        },
+        "url": "{{base_url}}/api/register/"
+      }
+    },
+    {
+      "name": "Register Grace",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('Grace is registered', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('grace_token', data.session_token);",
+              "pm.collectionVariables.set('grace_id', data.user.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"grace@example.com\",\n  \"password\": \"secret123\",\n  \"name\": \"Grace\",\n  \"birth_month\": 6,\n  \"birth_day\": 9\n}"
+        },
+        "url": "{{base_url}}/api/register/"
+      }
+    },
+    {
+      "name": "Log in as Ada",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('Ada is logged in', function () { pm.response.to.have.status(200); });",
+              "pm.collectionVariables.set('ada_token', data.session_token);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"Ada@Example.com\",\n  \"password\": \"secret123\"\n}"
+        },
+        "url": "{{base_url}}/api/login/"
+      }
+    },
+    {
+      "name": "Update Ada's profile",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('profile saved', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"hobbies\": \"Letters and tea\",\n  \"yearly_budget\": 200\n}"
+        },
+        "url": "{{base_url}}/api/me/"
+      }
+    },
+    {
+      "name": "Ada sends Grace a friend request",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('request sent', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('request_id', data.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"user_id\": {{grace_id}}\n}"
+        },
+        "url": "{{base_url}}/api/friends/requests/"
+      }
+    },
+    {
+      "name": "Grace accepts the friend request",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('request accepted', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{grace_token}}"}
+        ],
+        "url": "{{base_url}}/api/friends/requests/{{request_id}}/accept/"
+      }
+    },
+    {
+      "name": "Grace adds a wishlist item",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('wishlist item created', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('wishlist_id', data.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{grace_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Ceramic mug\",\n  \"price\": 22,\n  \"note\": \"blue\"\n}"
+        },
+        "url": "{{base_url}}/api/wishlist/"
+      }
+    },
+    {
+      "name": "Ada claims the mug",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('claimed by Ada', function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(data.claim).to.eql('by_you');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "url": "{{base_url}}/api/wishlist/{{wishlist_id}}/claim/"
+      }
+    },
+    {
+      "name": "Ada's contacts",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "var graceId = String(pm.collectionVariables.get('grace_id'));",
+              "var person = data.people.find(function (row) { return String(row.linked_user_id) === graceId; });",
+              "pm.test('Grace is a contact', function () { pm.expect(person).to.be.ok; });",
+              "pm.collectionVariables.set('person_id', person.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "url": "{{base_url}}/api/people/"
+      }
+    },
+    {
+      "name": "Ada adds a gift idea",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('gift saved', function () { pm.response.to.have.status(201); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Tea sampler\",\n  \"price\": 18,\n  \"status\": \"idea\"\n}"
+        },
+        "url": "{{base_url}}/api/people/{{person_id}}/gifts/"
+      }
+    },
+    {
+      "name": "Ada's budget",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('budget loads', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "url": "{{base_url}}/api/budget/"
+      }
+    },
+    {
+      "name": "Ada adds a special day",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('special day created', function () { pm.response.to.have.status(201); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Graduation\",\n  \"date\": \"2027-05-20\",\n  \"recurring\": false\n}"
+        },
+        "url": "{{base_url}}/api/special-days/"
+      }
+    },
+    {
+      "name": "Ada creates a dinner",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('event created', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('event_id', data.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Dinner\",\n  \"starts_at\": \"2027-09-01T19:00:00\",\n  \"location\": \"Ada's\"\n}"
+        },
+        "url": "{{base_url}}/api/events/"
+      }
+    },
+    {
+      "name": "Ada invites Grace",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('invited', function () { pm.response.to.have.status(201); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"user_id\": {{grace_id}}\n}"
+        },
+        "url": "{{base_url}}/api/events/{{event_id}}/invitations/"
+      }
+    },
+    {
+      "name": "Grace's invitations",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "var eventId = String(pm.collectionVariables.get('event_id'));",
+              "var invitation = data.invitations.find(function (row) { return String(row.event.id) === eventId; });",
+              "pm.test('dinner is listed', function () { pm.expect(invitation).to.be.ok; });",
+              "pm.collectionVariables.set('invitation_id', invitation.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{grace_token}}"}
+        ],
+        "url": "{{base_url}}/api/invitations/?status=pending"
+      }
+    },
+    {
+      "name": "Grace accepts the dinner",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('going', function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(data.status).to.eql('accepted');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{grace_token}}"}
+        ],
+        "url": "{{base_url}}/api/invitations/{{invitation_id}}/accept/"
+      }
+    },
+    {
+      "name": "Gift ideas for Grace",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('gift suggestions returned or the model is unavailable', function () {",
+              "  pm.expect([201, 503]).to.include(pm.response.code);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"occasion\": \"birthday\"\n}"
+        },
+        "url": "{{base_url}}/api/people/{{person_id}}/suggestions/"
+      }
+    },
+    {
+      "name": "Ideas for the dinner",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('event suggestions returned or the model is unavailable', function () {",
+              "  pm.expect([201, 503]).to.include(pm.response.code);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"refresh\": false\n}"
+        },
+        "url": "{{base_url}}/api/events/{{event_id}}/suggestions/"
+      }
+    }
+  ]
+}

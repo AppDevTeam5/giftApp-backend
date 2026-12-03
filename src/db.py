@@ -4,7 +4,7 @@ Database models for the gift app.
 
 import datetime
 import hashlib
-import os
+import secrets
 
 import bcrypt
 from flask_sqlalchemy import SQLAlchemy
@@ -17,6 +17,15 @@ def date_to_str(value):
     Turns a date into "YYYY-MM-DD" text for JSON (None stays None)
     """
     return value.isoformat() if value is not None else None
+
+
+def hash_token(token):
+    """
+    The sha256 hex digest of a session or update token.
+
+    The raw token is returned to the client once. Only this digest is stored.
+    """
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def datetime_to_str(value):
@@ -122,31 +131,41 @@ class User(db.Model):
 
     # Helper methods
 
-    def _urlsafe_base_64(self):
-        """
-        Randomly generates a token
-        """
-        return hashlib.sha1(os.urandom(64)).hexdigest()
-
     def renew_session(self):
         """
-        Creates a new session token (valid for one day) and a new update token
+        Creates a new session token (valid for one day) and a new update token.
+
+        The raw tokens stay on this object so the response can return them.
+        The columns store sha256 hex digests.
         """
-        self.session_token = self._urlsafe_base_64()
+        raw_session = secrets.token_urlsafe(32)
+        raw_update = secrets.token_urlsafe(32)
+        self.session_token = hash_token(raw_session)
         self.session_expiration = datetime.datetime.now() + datetime.timedelta(days=1)
-        self.update_token = self._urlsafe_base_64()
+        self.update_token = hash_token(raw_update)
+        self._raw_session_token = raw_session
+        self._raw_update_token = raw_update
 
     def verify_password(self, password):
+        """
+        True if `password` matches the stored bcrypt hash
+        """
         return bcrypt.checkpw(password.encode("utf8"), self.password_digest)
 
     def verify_session_token(self, session_token):
+        """
+        True if `session_token` matches the stored digest and has not expired
+        """
         return (
-            session_token == self.session_token
+            hash_token(session_token) == self.session_token
             and datetime.datetime.now() < self.session_expiration
         )
 
     def verify_update_token(self, update_token):
-        return update_token == self.update_token
+        """
+        True if `update_token` matches the stored digest
+        """
+        return hash_token(update_token) == self.update_token
 
     # JSON
 
@@ -527,3 +546,19 @@ class Suggestion(db.Model):
         data["reason"] = self.reason
         data["created_at"] = datetime_to_str(self.created_at)
         return data
+
+
+class LoginAttempt(db.Model):
+    """
+    Failed logins for one email address, shared by every gunicorn worker.
+
+    `failures` counts attempts inside a window that starts at `window_start`.
+    The email is stored already normalized, so Ada@ and ada@ share one row.
+    Unknown emails get a row too.
+    """
+
+    __tablename__ = "login_attempt"
+
+    email = db.Column(db.String, primary_key=True)
+    failures = db.Column(db.Integer, nullable=False, default=0)
+    window_start = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)

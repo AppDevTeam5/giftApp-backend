@@ -6,7 +6,9 @@ import datetime
 
 import pytest
 
+from db import LoginAttempt, User, db, hash_token
 from helpers import SESSION_ERROR, assert_status, body, me
+from routes.auth import LOGIN_FAILURE_LIMIT, LOGIN_LIMIT_ERROR
 
 # Every route that calls get_current_user() before doing anything else.
 PROTECTED_ROUTES = [
@@ -297,3 +299,118 @@ def test_protected_routes_require_a_session(client, method, path):
     garbage = call(path, headers={"Authorization": "Bearer not-a-real-token"})
     assert_status(garbage, 401)
     assert body(garbage)["error"] == SESSION_ERROR
+
+
+def test_session_and_update_tokens_are_stored_as_hashes(client, app):
+    """
+    The client receives the raw tokens. The database stores their sha256 digests.
+    """
+    registered = body(client.post("/api/register/", json=_account()))
+    raw_session = registered["session_token"]
+    raw_update = registered["update_token"]
+    with app.app_context():
+        user = User.query.filter_by(email="ada@example.com").one()
+        assert user.session_token != raw_session
+        assert user.update_token != raw_update
+        assert user.session_token == hash_token(raw_session)
+        assert user.update_token == hash_token(raw_update)
+    assert_status(
+        client.get("/api/me/", headers={"Authorization": "Bearer %s" % raw_session}),
+        200,
+    )
+
+
+def _failed_login(client, email="ada@example.com", password="nope"):
+    """
+    Posts one login that should not succeed, and returns the response
+    """
+    return client.post("/api/login/", json={"email": email, "password": password})
+
+
+def test_five_failed_logins_then_block_even_the_right_password(client):
+    """
+    Four wrong passwords are 401. The fifth is 429, and the right password is too.
+    """
+    assert_status(client.post("/api/register/", json=_account()), 201)
+    for _ in range(LOGIN_FAILURE_LIMIT - 1):
+        wrong = _failed_login(client)
+        assert_status(wrong, 401)
+        assert body(wrong)["error"] == "Incorrect email or password"
+
+    blocked = _failed_login(client, email="ADA@example.com")
+    assert_status(blocked, 429)
+    assert body(blocked)["error"] == LOGIN_LIMIT_ERROR
+
+    correct = client.post(
+        "/api/login/",
+        json={"email": "ada@example.com", "password": "secret123"},
+    )
+    assert_status(correct, 429)
+    assert body(correct)["error"] == LOGIN_LIMIT_ERROR
+
+
+def test_unknown_emails_are_rate_limited_too(client):
+    """
+    An email with no account still counts toward the five failures
+    """
+    for _ in range(LOGIN_FAILURE_LIMIT - 1):
+        assert_status(_failed_login(client, email="missing@example.com"), 401)
+    blocked = _failed_login(client, email="missing@example.com")
+    assert_status(blocked, 429)
+    assert body(blocked)["error"] == LOGIN_LIMIT_ERROR
+
+
+def test_a_successful_login_clears_the_failure_counter(client):
+    """
+    Logging in after a few failures starts the counter over
+    """
+    assert_status(client.post("/api/register/", json=_account()), 201)
+    for _ in range(LOGIN_FAILURE_LIMIT - 1):
+        assert_status(_failed_login(client), 401)
+    logged_in = client.post(
+        "/api/login/",
+        json={"email": "ada@example.com", "password": "secret123"},
+    )
+    assert_status(logged_in, 200)
+    for _ in range(LOGIN_FAILURE_LIMIT - 1):
+        wrong = _failed_login(client)
+        assert_status(wrong, 401)
+
+
+def test_login_limit_resets_when_the_window_passes(client, app):
+    """
+    Moving the stored window into the past allows the next login
+    """
+    assert_status(client.post("/api/register/", json=_account()), 201)
+    for _ in range(LOGIN_FAILURE_LIMIT):
+        _failed_login(client)
+    assert_status(_failed_login(client), 429)
+
+    with app.app_context():
+        row = LoginAttempt.query.filter_by(email="ada@example.com").one()
+        row.window_start = datetime.datetime.now() - datetime.timedelta(minutes=16)
+        db.session.commit()
+
+    logged_in = client.post(
+        "/api/login/",
+        json={"email": "ada@example.com", "password": "secret123"},
+    )
+    assert_status(logged_in, 200)
+    with app.app_context():
+        assert LoginAttempt.query.filter_by(email="ada@example.com").first() is None
+
+
+def test_a_bad_login_body_does_not_count_as_a_failure(client, app):
+    """
+    A missing password or a malformed email is a 400 and is not counted
+    """
+    assert_status(client.post("/api/register/", json=_account()), 201)
+    missing = client.post("/api/login/", json={"email": "ada@example.com"})
+    assert_status(missing, 400)
+    malformed = client.post(
+        "/api/login/",
+        json={"email": "not-an-email", "password": "secret123"},
+    )
+    assert_status(malformed, 400)
+    with app.app_context():
+        assert LoginAttempt.query.count() == 0

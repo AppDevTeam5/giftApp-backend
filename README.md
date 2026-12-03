@@ -12,34 +12,39 @@ Built with Flask, SQLAlchemy (SQLite), Gunicorn and Docker.
 
 ```
 src/
-  app.py            creates the app and registers the route files
-  db.py             database models (User is written as the template; the rest are TODO)
-  utils.py          shared helpers: responses, request body, get_current_user()
-  routes/
-    auth.py         register, login, session refresh, logout
-    profile.py      my friend card (questionnaire), other users' cards
-    friends.py      friend requests and friend list
-    wishlist.py     my wishlist, friends' wishlists
-    people.py       friends saved manually (not on the app)
-    dates.py        upcoming birthdays, festivals, special days
-    budget.py       gifts and yearly budget
-    events.py       group celebrations and guests
-    suggestions.py  LLM gift and event ideas
+  app.py            creates the app, applies migrations, logs requests
+  db.py             User, Person, Relationship, Gift, WishlistItem,
+                    SpecialDay, Event, Invitation, Suggestion, LoginAttempt
+  llm.py            OpenAI chat client (stdlib only)
+  utils.py          JSON responses, request body, current user, email checks
+  routes/           one blueprint per file
 scripts/
-  seed_festivals.py adds the shared festival dates
+  seed_festivals.py shared festival dates for 2026 and 2027
+migrations/         Flask-Migrate revisions (this is how tables are created)
+docs/
+  API.md            every route
+  postman_collection.json
+DEPLOY.md           Google Cloud VM, Docker Compose, backups
 ```
 
-Each file in `routes/` lists its planned routes at the top. Decide together who
-owns each file and write your name next to "Owner"; working in separate files
-avoids merge conflicts.
+## Who owns what
 
-## Run it locally (Windows)
+Ziyu: `auth.py`, `profile.py`, `friends.py`, `people.py`, `wishlist.py`, `budget.py`.
+
+Alya: `dates.py`, `events.py`, `suggestions.py`. Suggestions had no owner; they are Alya's.
+
+## Run it locally
 
 ```
 python -m venv venv
-venv\Scripts\activate
+```
+
+Windows: `venv\Scripts\activate`, then `copy .env.example .env`.
+
+macOS or Linux: `source venv/bin/activate`, then `cp .env.example .env`.
+
+```
 pip install -r requirements.txt
-copy .env.example .env
 cd src
 python app.py
 ```
@@ -55,20 +60,25 @@ flask db upgrade
 ```
 
 On macOS or Linux, use `export FLASK_APP=app` instead of `set`. See `DEPLOY.md`
-for running the same app on a Google Cloud VM.
+for a Google Cloud VM.
 
 If you already have a `giftapp.db` from before these migrations, delete it.
 That file has the tables but no migration history, so `flask db upgrade`
-will refuse to recreate them.
+will refuse to recreate them. After a model change, add a migration with
+`flask db migrate` and commit the new file under `migrations/versions/`.
+
+Copy `.env.example` to `.env` for `DATABASE_FILE`, `LLM_API_KEY`, and
+`LLM_MODEL`. Do not commit `.env`.
 
 ## Run the tests
+
+From the project folder, with the virtualenv active:
 
 ```
 pip install -r requirements-dev.txt
 pytest
 ```
 
-On Windows, run that from the project folder after `venv\Scripts\activate`.
 Pytest uses an in-memory database, so it does not touch your `giftapp.db`.
 GitHub Actions runs the same tests on Python 3.12 for every push and pull request.
 
@@ -85,18 +95,24 @@ Dragon Boat Festival, Mid-Autumn Festival, Halloween, Thanksgiving, and Christma
 for 2026 and 2027. Fixed dates are one repeating row. Moving dates are one row
 per year. Running the script again does not create duplicates.
 
-## Logging in from Postman (once auth.py is written)
+## Calling the API
 
-1. `POST /api/register/` with `{"email": "...", "password": "...", "name": "..."}`
-2. Copy `session_token` from the response.
-3. On other requests: Authorization tab -> Bearer Token -> paste it.
+`docs/API.md` lists every route, body, and error. `docs/postman_collection.json`
+walks the main story: register, login, profile, friend request, accept, wishlist,
+claim, contact, gift, budget, special day, event, invite, accept, suggestions.
+
+In Postman, import that file, set `base_url` if you are not on port 8000, and
+run the requests from top to bottom. The session token goes in
+Authorization → Bearer Token.
 
 ## Conventions
 
-- Dates are sent and returned as `"YYYY-MM-DD"` text; date-times as `"YYYY-MM-DDTHH:MM:SS"`.
-- Errors look like `{"error": "message"}` with status 400, 401, 403, 404 or 409.
-- Every protected route starts with `user = get_current_user()` and returns 401 if it is `None`.
-- Changed a model? Delete `src/instance/giftapp.db` and restart (this deletes local test data).
+- Dates are `"YYYY-MM-DD"`. Event times are local `"YYYY-MM-DDTHH:MM:SS"` with no zone.
+- Errors look like `{"error": "message"}` with status 400, 401, 403, 404, 409, 429, or 503.
+- The response body is JSON. The `Content-Type` header is `text/html`.
+- Every protected route starts with `user = get_current_user()` and returns 401 if that is `None`.
+- Session and update tokens are returned once. The database stores only their sha256 digest.
+- Five failed logins for the same email within 15 minutes return 429.
 
 ## Team Git workflow
 
@@ -106,4 +122,4 @@ per year. Running the script again does not create duplicates.
 4. Push the branch and open a pull request into `main`.
 5. Your partner reviews and merges it.
 
-Never commit `.env`, `venv/` or `.db` files (they are in `.gitignore`).
+Never commit `.env`, `venv/`, or `.db` files (they are in `.gitignore`).
