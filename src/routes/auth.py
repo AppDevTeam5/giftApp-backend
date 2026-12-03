@@ -16,7 +16,14 @@ import datetime
 from flask import Blueprint, request
 
 from db import User, db
-from utils import failure_response, get_body, get_current_user, success_response
+from utils import (
+    check_strings,
+    failure_response,
+    get_body,
+    get_current_user,
+    normalize_email,
+    success_response,
+)
 
 auth_bp = Blueprint("auth", __name__)
 
@@ -61,6 +68,16 @@ def register():
         return failure_response(
             "Missing email, password, name, birth_month or birth_day", 400
         )
+    string_error = check_strings(body, ["email", "password", "name"])
+    if string_error:
+        return failure_response(string_error, 400)
+    email, email_error = normalize_email(email)
+    if email_error:
+        return failure_response(email_error, 400)
+    if not name.strip():
+        return failure_response(
+            "Missing email, password, name, birth_month or birth_day", 400
+        )
     if not is_valid_birthday(birth_month, birth_day, birth_year):
         return failure_response("Invalid birthday", 400)
     if User.query.filter_by(email=email).first() is not None:
@@ -89,6 +106,12 @@ def login():
     password = body.get("password")
     if not email or not password:
         return failure_response("Missing email or password", 400)
+    string_error = check_strings(body, ["email", "password"])
+    if string_error:
+        return failure_response(string_error, 400)
+    email, email_error = normalize_email(email)
+    if email_error:
+        return failure_response(email_error, 400)
 
     user = User.query.filter_by(email=email).first()
     if user is None or not user.verify_password(password):

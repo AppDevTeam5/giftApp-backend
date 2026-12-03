@@ -19,7 +19,7 @@ from flask import Blueprint
 
 from db import User, WishlistItem, db
 from routes.friends import are_friends
-from utils import failure_response, get_body, get_current_user, success_response
+from utils import check_strings, failure_response, get_body, get_current_user, success_response
 
 wishlist_bp = Blueprint("wishlist", __name__)
 
@@ -101,7 +101,10 @@ def add_wishlist_item():
         return failure_response("Invalid or expired session token", 401)
 
     body = get_body()
-    if not body.get("name"):
+    string_error = check_strings(body, ["name", "url", "note"])
+    if string_error:
+        return failure_response(string_error, 400)
+    if not body.get("name") or (isinstance(body.get("name"), str) and not body.get("name").strip()):
         return failure_response("Missing name", 400)
     price_error = check_price(body.get("price"))
     if price_error:
@@ -133,7 +136,10 @@ def update_wishlist_item(item_id):
         return error
 
     body = get_body()
-    if "name" in body and not body["name"]:
+    string_error = check_strings(body, ["name", "url", "note"])
+    if string_error:
+        return failure_response(string_error, 400)
+    if "name" in body and isinstance(body["name"], str) and not body["name"].strip():
         return failure_response("name cannot be empty", 400)
     price_error = check_price(body.get("price"))
     if price_error:

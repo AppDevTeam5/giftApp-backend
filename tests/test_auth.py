@@ -151,14 +151,6 @@ def test_duplicate_email_returns_409(client):
     assert body(again)["error"] == "An account with this email already exists"
 
 
-@pytest.mark.xfail(
-    reason=(
-        "BUG: emails are stored and compared exactly, including spaces and "
-        "capitals. Phase 2 should trim and lowercase them, and login should "
-        "be case-insensitive."
-    ),
-    strict=True,
-)
 def test_email_is_stored_lowercase_and_login_ignores_case(client):
     """
     A padded, mixed-case email is stored lowercase and logs in either way
@@ -174,6 +166,16 @@ def test_email_is_stored_lowercase_and_login_ignores_case(client):
         json={"email": "ada@example.com", "password": "secret123"},
     )
     assert_status(logged_in, 200)
+    mixed = client.post(
+        "/api/login/",
+        json={"email": "ADA@example.com", "password": "secret123"},
+    )
+    assert_status(mixed, 200)
+    again = client.post("/api/register/", json=_account(email="ada@example.com"))
+    assert_status(again, 409)
+    bad = client.post("/api/register/", json=_account(email="not-an-email"))
+    assert_status(bad, 400)
+    assert "email" in body(bad)["error"]
 
 
 def test_login_returns_fresh_tokens_and_rejects_bad_passwords(client):

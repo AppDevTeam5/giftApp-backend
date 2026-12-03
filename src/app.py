@@ -9,6 +9,7 @@ import os
 
 from dotenv import load_dotenv
 from flask import Flask
+from werkzeug.exceptions import HTTPException
 
 from db import db
 from routes.auth import auth_bp
@@ -20,7 +21,7 @@ from routes.people import people_bp
 from routes.profile import profile_bp
 from routes.suggestions import suggestions_bp
 from routes.wishlist import wishlist_bp
-from utils import success_response
+from utils import failure_response, success_response
 
 load_dotenv()
 
@@ -63,6 +64,30 @@ def create_app(config=None):
         Quick check that the server is running
         """
         return success_response({"status": "ok"})
+
+    @app.errorhandler(404)
+    def not_found(_error):
+        """
+        An unknown URL, as JSON instead of Flask's HTML page
+        """
+        return failure_response("Not found", 404)
+
+    @app.errorhandler(405)
+    def method_not_allowed(_error):
+        """
+        A method the route does not allow, as JSON instead of Flask's HTML page
+        """
+        return failure_response("Method not allowed", 405)
+
+    @app.errorhandler(Exception)
+    def internal_error(error):
+        """
+        Any unexpected crash, as JSON. HTTP errors keep their own status code.
+        """
+        if isinstance(error, HTTPException):
+            return failure_response(error.name, error.code or 500)
+        db.session.rollback()
+        return failure_response("Internal server error", 500)
 
     return app
 

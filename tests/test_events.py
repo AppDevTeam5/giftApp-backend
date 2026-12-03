@@ -177,9 +177,10 @@ def test_only_the_host_can_change_an_event_and_only_friends_are_invited(client, 
     assert_status(left, 200)
     assert body(left)["status"] == "declined"
     assert body(client.get("/api/events/", headers=guest))["going"] == []
-    # Today someone who declined can still open the event. Phase 2 will
-    # decide whether that stays.
-    assert_status(client.get("/api/events/%s/" % event_id, headers=guest), 200)
+    # A declined guest is no longer part of the event.
+    closed = client.get("/api/events/%s/" % event_id, headers=guest)
+    assert_status(closed, 403)
+    assert body(closed)["error"] == "You are not part of this event"
 
     reinvited = client.post(
         "/api/events/%s/invitations/" % event_id,
@@ -270,16 +271,15 @@ def test_invitation_list_filters_and_orders_by_start_time(client, register_and_l
     assert body(client.get("/api/invitations/", headers=host))["invitations"] == []
 
 
-def test_removing_a_friend_keeps_their_invitations(client, register_and_login):
+def test_removing_a_friend_removes_invitations(client, register_and_login):
     """
-    Ending a friendship does not delete invitations between the two users.
-
-    Phase 2 will decide whether it should. This locks today's behavior.
+    Ending a friendship deletes pending and accepted invitations in both directions
     """
     host = register_and_login(name="Ada")
     guest = register_and_login(name="Grace")
     become_friends(client, host, guest)
     guest_id = me(client, guest)["id"]
+    host_id = me(client, host)["id"]
 
     event = client.post(
         "/api/events/",
@@ -299,16 +299,27 @@ def test_removing_a_friend_keeps_their_invitations(client, register_and_login):
         200,
     )
 
+    other = client.post(
+        "/api/events/",
+        json={"title": "Grace's dinner", "starts_at": "2027-05-02T18:00:00"},
+        headers=guest,
+    )
+    assert_status(other, 201)
+    pending = client.post(
+        "/api/events/%s/invitations/" % body(other)["id"],
+        json={"user_id": host_id},
+        headers=guest,
+    )
+    assert_status(pending, 201)
+
     removed = client.delete("/api/friends/%s/" % guest_id, headers=host)
     assert_status(removed, 200)
-    assert_status(client.get("/api/events/%s/" % event_id, headers=guest), 200)
-    still_going = body(client.get("/api/events/", headers=guest))["going"]
-    assert [item["id"] for item in still_going] == [event_id]
-    invitations = body(client.get("/api/invitations/", headers=guest))["invitations"]
-    assert len(invitations) == 1
-    assert invitations[0]["status"] == "accepted"
+    closed = client.get("/api/events/%s/" % event_id, headers=guest)
+    assert_status(closed, 403)
+    assert body(client.get("/api/events/", headers=guest))["going"] == []
+    assert body(client.get("/api/invitations/", headers=guest))["invitations"] == []
+    assert body(client.get("/api/invitations/", headers=host))["invitations"] == []
 
-    # They are no longer friends, so the host cannot invite Grace again.
     again = client.post(
         "/api/events/%s/invitations/" % event_id,
         json={"user_id": guest_id},
@@ -318,17 +329,20 @@ def test_removing_a_friend_keeps_their_invitations(client, register_and_login):
     assert body(again)["error"] == "You can only invite your friends"
 
 
-@pytest.mark.xfail(
-    reason=(
-        "BUG: parse_starts_at uses datetime.fromisoformat. On Python 3.11+ "
-        "that accepts a trailing Z, a numeric offset, and a date with no time, "
-        "then the value is stored as a naive local datetime. The offset is "
-        "dropped (Z becomes 18:00:00 with no zone). Python 3.10 rejects the "
-        "date-only form. Phase 2 needs one format that behaves the same on "
-        "3.10 through 3.13 and does not drop a time zone."
-    ),
-    strict=True,
-)
+def test_event_text_fields_must_be_strings(client, register_and_login):
+    """
+    title, location and description have to be strings
+    """
+    headers = register_and_login()
+    response = client.post(
+        "/api/events/",
+        json={"title": ["Party"], "starts_at": "2027-06-01T18:00:00"},
+        headers=headers,
+    )
+    assert_status(response, 400)
+    assert "string" in body(response)["error"]
+
+
 @pytest.mark.parametrize(
     "starts_at",
     ["2027-06-01T18:00:00Z", "2027-06-01T18:00:00+00:00", "2027-06-01"],
