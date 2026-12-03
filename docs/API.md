@@ -2,7 +2,7 @@
 
 Base URL locally: `http://localhost:8000`
 
-The body of every response is JSON. `Content-Type` is `application/json`.
+The body of every response is JSON. The `Content-Type` header is `text/html`, because the helpers return a JSON string rather than Flask's `jsonify`. Parse the body as JSON anyway.
 
 An error is always:
 
@@ -32,7 +32,7 @@ Authorization: Bearer <session_token>
 
 `POST /api/session/` is the exception: send the update token as the Bearer token.
 
-Dates are `"YYYY-MM-DD"`. Event times are UTC `"YYYY-MM-DDTHH:MM:SSZ"`. A time without `Z`, a numeric offset, or a date-only value is 400.
+Dates are `"YYYY-MM-DD"`. Event times are local `"YYYY-MM-DDTHH:MM:SS"` with no `Z` and no numeric offset. A date-only value or a time with a zone is 400.
 
 Text fields must be JSON strings when they are sent. A number or a list is 400 (`"<field> must be a string"`). JSON `null` means "not sent" for optional text.
 
@@ -124,15 +124,17 @@ Any of `name`, `birth_month`, `birth_day`, `birth_year`, `mbti`, `hobbies`, `add
 
 ### `GET /api/users/<id>/`
 
-- Yourself: the full user object.
-- A friend: the same full card, including `email` and `yearly_budget`.
-- Anyone else: `{"id", "name"}` only. There is no `friend_status`.
+- Yourself: the full user object, no `friend_status`.
+- A friend: `id`, `name`, birthday fields, `mbti`, `hobbies`, `additional_info`, and `friend_status` `"friends"`. No email and no `yearly_budget`.
+- Anyone else: `id`, `name`, and `friend_status` (`"request_sent"`, `"request_received"`, or `null`).
 
 404 `User not found`.
 
 ## Friends
 
 Session required.
+
+`friend_status` is `"friends"`, `"request_sent"`, `"request_received"`, or `null`.
 
 ### `POST /api/friends/requests/`
 
@@ -160,19 +162,19 @@ Only the addressee, and only while it is pending. `200` is the request object wi
 
 ### `POST /api/friends/requests/<id>/decline/`
 
-Deletes the row. `200` `{"message": "Declined"}`. Same 404, 403, and 400 as accept.
+Deletes the row. `200` `{"message": "Friend request declined"}`. Same 404, 403, and 400 as accept.
 
 ### `GET /api/friends/`
 
 ```json
-{"friends": [{"id": 2, "name": "Grace", "birth_month": 12, "birth_day": 9}]}
+{"friends": [{"id": 2, "name": "Grace", "birth_month": 12, "birth_day": 9, "person_id": 1}]}
 ```
 
-Sorted by name. The linked contact is on `GET /api/people/`, not on this list.
+`person_id` is your contact linked to that friend. Sorted by name.
 
 ### `DELETE /api/friends/<user_id>/`
 
-`200` `{"message": "Removed"}`. Both linked contacts become manual contacts and keep gifts and budgets. Wishlist claims between the two users are released. Pending, going, and maybe invitations in either direction are deleted. A declined invitation stays.
+`200` `{"message": "Friend removed"}`. Both linked contacts become manual contacts and keep gifts and budgets. Wishlist claims between the two users are released. Pending and accepted invitations in either direction are deleted. A declined invitation stays.
 
 404 `User not found` or `You are not friends with this user`.
 
@@ -181,7 +183,7 @@ Sorted by name. The linked contact is on `GET /api/people/`, not on this list.
 Up to 20 users, excluding yourself, matched on name or email.
 
 ```json
-{"users": [{"id": 2, "name": "Grace"}]}
+{"users": [{"id": 2, "name": "Grace", "friend_status": null}]}
 ```
 
 400 `Missing search text q`.
@@ -265,17 +267,23 @@ Edits your item. 403 `This is not your wishlist item`. 404 `Wishlist item not fo
 
 ### `GET /api/users/<id>/wishlist/`
 
-Friends only. `{"items": []}`. 403 `You can only see your friends' wishlists`.
+Friends only.
+
+```json
+{"owner": {"id": 2, "name": "Grace"}, "items": []}
+```
+
+403 `You can only see your friends' wishlists`.
 
 ### `POST /api/wishlist/<id>/claim/`
 
-Claim a friend's item. `200` is the item with `"claim": "by_you"`. The claim also adds a gift on your contact for that friend: status `bought`, today's date, and the item's name, url, and price, so it counts in the budget.
+Claim a friend's item. `200` is the item with `"claim": "by_you"`.
 
 400 `You cannot claim your own wishlist item`. 403 `You can only claim items of your friends`. 409 `You already claimed this item` or `Someone already claimed this item`.
 
 ### `DELETE /api/wishlist/<id>/claim/`
 
-Gives the item back. The bought gift created by the claim stays. 403 `You have not claimed this item`.
+Gives the item back. 403 `You have not claimed this item`.
 
 ## Gifts and budget
 
@@ -295,7 +303,7 @@ A gift:
 }
 ```
 
-When a bought or given gift with a date pushes spending past the person's budget or the yearly budget, the gift also includes `"over_budget": true`. The key is left out when spending is at or under both budgets. Equal to a budget is not over.
+Bought and given gifts also include `person_over_budget` and `over_yearly_budget` booleans.
 
 ### `POST /api/people/<id>/gifts/`
 
@@ -319,11 +327,12 @@ Any of those fields. 404 `Gift not found` when it is not yours.
   "yearly_budget": 0.0,
   "spent": 0.0,
   "remaining": 0.0,
+  "over_budget": false,
   "people": []
 }
 ```
 
-`people` lists contacts that have a budget or spending that year, highest spent first. Each has `person` (`{"id", "name"}`), `budget`, `spent`, and `remaining`. There is no `over_budget` on the summary. A contact with no budget and no spending is left out.
+`people` lists contacts that have a budget or spending that year, highest spent first. Each has `person` (short contact), `budget`, `spent`, `remaining`, and `over_budget`. A contact with no budget and no spending is left out.
 
 ## Dates
 
@@ -334,30 +343,24 @@ Session required.
 `days` defaults to 30 and must be an integer from 0 to 366. `abc`, `3.5`, or an empty value is 400 `days must be a number from 0 to 366` (it does not fall back to 30).
 
 ```json
-{"entries": [{"type": "birthday", "title": "Sam's birthday", "date": "2026-12-20", "days_left": 17, "person_id": 1, "turning": 28}]}
+{"upcoming": [{"kind": "birthday", "name": "Sam's birthday", "date": "2026-12-20", "days_left": 17, "person_id": 1}]}
 ```
 
-`type` is `birthday`, `special_day`, `festival`, or `event`. A birthday includes `person_id` and `turning` (null when there is no birth year). A special day or festival includes `special_day_id`. An event includes `event_id` and `starts_at` (UTC with `Z`). `days_left` is only on this route. Birthdays and yearly special days use month and day; February 29 is February 28 in a non-leap year. Events are ones you host or have RSVPed `going` or `maybe`. A surprise honoree does not see that event. Sorted by date, then title. The window is today through today plus `days`, inclusive.
-
-### `GET /api/calendar/?start=YYYY-MM-DD&end=YYYY-MM-DD`
-
-The same entries for an inclusive date range, without `days_left`. Yearly birthdays and special days are expanded for each year in the range. A one-off special day is included only when its date is inside the range. An event is included when its start date is inside the range.
-
-400 `Missing start or end`, `start and end must be YYYY-MM-DD`, or `start must be on or before end`.
+`kind` is `birthday`, `special_day`, `festival`, or `event`. Birthdays and recurring special days use month and day; February 29 is February 28 in a non-leap year. Events are ones you host or have accepted. Sorted by date, soonest first. The window is today through today plus `days`, inclusive.
 
 ### `GET /api/special-days/`
 
 Your special days and the shared festivals.
 
 ```json
-{"special_days": [{"id": 1, "name": "Christmas", "date": "2026-12-25", "repeats_yearly": true, "is_festival": true}]}
+{"special_days": [{"id": 1, "name": "Christmas", "date": "2026-12-25", "recurring": true, "shared": true}]}
 ```
 
-`is_festival` is true when the row has no owner. The database column is still `recurring`; the JSON name is `repeats_yearly`.
+`shared` is true when `user_id` is null.
 
 ### `POST /api/special-days/`
 
-`name` and `date` (`YYYY-MM-DD`) are required. `repeats_yearly` defaults to true and must be a boolean. `201` is the special day. A name of only spaces is 400 `Missing name or date`. A non-boolean is 400 `repeats_yearly must be true or false`.
+`name` and `date` (`YYYY-MM-DD`) are required. `recurring` defaults to true and must be a boolean. `201` is the special day. A name of only spaces is 400 `Missing name or date`.
 
 ### `DELETE /api/special-days/<id>/`
 
@@ -367,89 +370,108 @@ Shared festivals are loaded with `python scripts/seed_festivals.py`. Fixed dates
 
 ## Events
 
-Session required. Event times are UTC `YYYY-MM-DDTHH:MM:SSZ`.
+Session required. Event times are local `YYYY-MM-DDTHH:MM:SS`.
 
-A full event:
+A short event is `{"id", "title", "starts_at"}`. A full event adds `location`, `description`, `host` (`{"id", "name"}`), and `invitations`.
+
+An invitation inside an event:
 
 ```json
-{
-  "id": 1,
-  "title": "Dinner",
-  "starts_at": "2027-09-01T19:00:00Z",
-  "ends_at": null,
-  "location": "Ada's",
-  "description": null,
-  "host": {"id": 1, "name": "Ada"},
-  "honoree": {"id": 4, "name": "Grace"},
-  "invitations": [{"user": {"id": 2, "name": "Lin"}, "status": "pending"}]
-}
+{"id": 1, "receiver": {"id": 2, "name": "Grace"}, "status": "pending"}
 ```
 
-`honoree` is only on the host's copy. Everyone else does not get the key. `status` is `pending`, `going`, `maybe`, or `declined`.
+An invitation in your list:
 
-The host can always see the event. A guest with `pending`, `going`, or `maybe` can see it. A declined guest gets 403 `You are not part of this event`. If the honoree contact is linked to an app user, that user gets 404 `Event not found` on the event and on RSVP, and the event is left out of their lists.
+```json
+{"id": 1, "event": {"id": 3, "title": "Dinner", "starts_at": "2027-09-01T19:00:00"}, "status": "pending"}
+```
+
+`status` is `pending`, `accepted`, or `declined`.
+
+The host can always see the event. A pending or accepted guest can see it. A declined guest gets 403 `You are not part of this event`.
 
 ### `GET /api/events/`
 
 ```json
-{"hosting": [], "invited": []}
+{"hosting": [], "going": []}
 ```
 
-Both lists are full events, soonest first. `hosting` is every event you host. `invited` is events where your status is `pending`, `going`, or `maybe`, and you are not the hidden honoree.
+Short events, soonest first. `going` is events whose invitation you accepted.
 
 ### `POST /api/events/`
 
-`title` and `starts_at` are required. Optional `ends_at`, `location`, `description`, and `honoree_person_id`. `201` is the full event. 400 `Missing title or starts_at`, `starts_at must be YYYY-MM-DDTHH:MM:SSZ`, or `ends_at must be YYYY-MM-DDTHH:MM:SSZ`. A honoree that is not your contact is 404 `Contact not found`. A non-integer id is 400 `honoree_person_id must be a contact id`.
+`title` and `starts_at` are required. Optional `location` and `description`. `201` is the full event. 400 `Missing title or starts_at` or `starts_at must be YYYY-MM-DDTHH:MM:SS`.
 
 ### `GET /api/events/<id>/`
 
-The full event. 404 `Event not found` when it is missing or you are the surprise honoree. 403 when you are not the host and you are not a pending, going, or maybe guest.
+The full event. 404 `Event not found`. 403 if you are not the host and you have not been invited, or you declined.
 
 ### `PATCH /api/events/<id>/`
 
-Host only. 403 `Only the host can do this`. An empty title is 400 `title cannot be empty`. `ends_at: null` clears the end time. `honoree_person_id: null` clears the honoree.
+Host only. 403 `Only the host can do this`. An empty title is 400 `title cannot be empty`.
 
 ### `DELETE /api/events/<id>/`
 
-Host only. Deletes invitations too. `200` is the full event.
+Host only. Deletes invitations too. `200` is the short event.
 
 ### `POST /api/events/<id>/invitations/`
 
-Host only. Body `{"user_ids": [2, 3]}`. The list is required, non-empty, and every id must be an integer. The whole list is checked before anything is written. Each user must be a friend. `201` is the full event.
+Host only. Body `{"user_id": 2}`. The user must be a friend. `201` is the invitation inside the event.
 
-400 `Missing user_ids`, `user_ids must be a list of user ids`, `You are already the host`, or `You can only invite your friends`. 404 `User not found`. 409 `This user is already invited`.
+400 `Missing user_id` or `You are already the host`. 403 `You can only invite your friends`. 404 `User not found`. 409 `This user is already invited`.
 
-Inviting someone who declined sets that row back to `pending` and still returns `201`.
+Inviting someone who declined sets the same row back to `pending` and returns `200`, not 201.
 
 ### `DELETE /api/events/<id>/invitations/<user_id>/`
 
-Host only. Cancels the invitation. `200` is the full event. 404 `This user is not invited`.
+Host only. Cancels the invitation. `200` is the invitation. 404 `This user is not invited`.
 
-### `POST /api/events/<id>/rsvp/`
+### `GET /api/invitations/?status=pending`
 
-Body `{"status": "going"}`, `"maybe"`, or `"declined"`. `200`:
+Invitations you received, soonest event first. `status` is optional. A bad status is 400 `status must be pending, accepted or declined`.
 
 ```json
-{"user": {"id": 2, "name": "Grace"}, "status": "going"}
+{"invitations": []}
 ```
 
-400 `status must be going, maybe or declined`. 403 `You are not invited to this event`. 404 when the event is missing or you are the surprise honoree.
+### `POST /api/invitations/<id>/accept/`
 
-Removing a friend deletes pending, going, and maybe invitations between you. Declined rows stay.
+You become a guest. `200` is the invitation in list form. 404 `Invitation not found`. 403 `Only the receiver can answer this invitation`.
+
+### `POST /api/invitations/<id>/decline/`
+
+Also used to leave after accepting. Same errors as accept.
+
+Removing a friend deletes pending and accepted invitations between you. Declined rows stay, and that person can no longer open the event.
 
 ## Suggestions
 
 Session required. Owner of these routes: Alya. The model is OpenAI (`LLM_API_KEY`, `LLM_MODEL`). Profile text is sent as data, not as instructions. Shopping links are built by the server. The model is not the source of URLs.
 
-A suggestion, for a gift or an event:
+A gift suggestion:
 
 ```json
-{"id": 1, "type": "gift", "title": "Tea sampler", "price": 24.5, "reason": "A small treat", "status": "new"}
+{
+  "id": 1,
+  "type": "gift",
+  "title": "Tea sampler",
+  "status": "new",
+  "person_id": 1,
+  "event_id": null,
+  "price": 24.5,
+  "reason": "A small treat",
+  "created_at": "2026-12-03T12:00:00",
+  "shopping_links": {
+    "amazon": "https://www.amazon.com/s?k=Tea+sampler",
+    "target": "https://www.target.com/s?searchTerm=Tea+sampler",
+    "google_shopping": "https://www.google.com/search?tbm=shop&q=Tea+sampler"
+  }
+}
 ```
 
-`status` is `new`, `saved`, or `dismissed`. Shopping links are not in this object. Turning a gift suggestion into a gift still stores the Amazon search URL on the gift.
+An event suggestion has `"type": "event"`, an `event_id`, and no `shopping_links`. `status` is `new`, `saved`, or `dismissed`. `created_at` is local `YYYY-MM-DDTHH:MM:SS`.
 
-Without `"refresh": true`, a call returns your unexpired `new` or `saved` ideas from the last 7 days and does not call the model (`200`). `refresh: true`, or no saved ideas, calls the model and returns 3 to 5 new ideas (`200`). Cache hits do not count toward the limit. The cache is a 7 day window of those rows. It is not a check that the profile text is unchanged.
+Without `"refresh": true`, a call returns your unexpired `new` or `saved` ideas from the last 7 days and does not call the model (`200`). `refresh: true`, or no saved ideas, calls the model and returns 3 to 5 new ideas (`201`). Cache hits do not count toward the limit.
 
 Ten model calls per user per local day. One call is one batch. The 11th is 429 `Daily suggestion limit reached`. A timeout is 503 `The suggestion service timed out` and is not retried. Any other model failure, including JSON that is still invalid after one retry, is 503 `The suggestion service is unavailable`.
 
@@ -461,7 +483,7 @@ The model is given the contact profile, a linked friend's wishlist (name, price,
 
 ### `POST /api/events/<id>/suggestions/`
 
-Theme, food, and activity ideas from the event and the guests whose status is `going` or `maybe`. Host only. 403 `Only the host can do this`. 404 `Event not found`.
+Theme, food, and activity ideas from the event and the accepted guests' profiles. Host only. 403 `Only the host can do this`. 404 `Event not found`.
 
 ### `PATCH /api/suggestions/<id>/`
 

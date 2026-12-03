@@ -36,15 +36,6 @@ def datetime_to_str(value):
         return None
     return value.strftime("%Y-%m-%dT%H:%M:%S")
 
-
-def format_utc(value):
-    """
-    Turns a UTC datetime into "YYYY-MM-DDTHH:MM:SSZ"
-    """
-    if value is None:
-        return None
-    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
-
 class User(db.Model):
     """
     An account plus the user's own profile ("friend card"),
@@ -411,16 +402,12 @@ class SpecialDay(db.Model):
     owner = db.relationship("User", back_populates="special_days")
 
     def serialize(self):
-        """
-        repeats_yearly is the stored recurring flag.
-        is_festival is true for the shared rows that have no owner.
-        """
         return {
             "id": self.id,
             "name": self.name,
             "date": date_to_str(self.date),
-            "repeats_yearly": self.recurring,
-            "is_festival": self.user_id is None,
+            "recurring": self.recurring,
+            "shared": self.user_id is None,
         }
 
 
@@ -435,15 +422,12 @@ class Event(db.Model):
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     host_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
     title = db.Column(db.String, nullable=False)
-    starts_at = db.Column(db.DateTime, nullable=False)  # stored as UTC, no zone
-    ends_at = db.Column(db.DateTime, nullable=True)
+    starts_at = db.Column(db.DateTime, nullable=False)
     location = db.Column(db.String, nullable=True)
     description = db.Column(db.Text, nullable=True)
-    honoree_person_id = db.Column(db.Integer, db.ForeignKey("person.id"), nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
 
     host = db.relationship("User", back_populates="hosted_events")
-    honoree = db.relationship("Person", foreign_keys=[honoree_person_id])
     invitations = db.relationship(
         "Invitation", back_populates="event", cascade="delete"
     )
@@ -451,51 +435,26 @@ class Event(db.Model):
 
     # Helpers
     def guests(self):
-        """
-        Users who are coming: status going or maybe
-        """
-        return [i.receiver for i in self.invitations if i.status in ("going", "maybe")]
+        """Users who accepted their invitation"""
+        return [i.receiver for i in self.invitations if i.status == "accepted"]
 
-    def hidden_from(self, user):
-        """
-        True when this event is a surprise for `user`.
-
-        The host always sees it. If the honoree is linked to an app account,
-        that user never sees the event.
-        """
-        if self.host_id == user.id:
-            return False
-        honoree = self.honoree
-        return honoree is not None and honoree.linked_user_id == user.id
-
-    def serialize(self, for_host=True):
-        """
-        The event. honoree is included only when `for_host` is true.
-        Times are UTC with a Z suffix.
-        """
-        data = {
+    def simple_serialize(self):
+        return {
             "id": self.id,
             "title": self.title,
-            "starts_at": format_utc(self.starts_at),
-            "ends_at": format_utc(self.ends_at),
-            "location": self.location,
-            "description": self.description,
-            "host": self.host.simple_serialize(),
-            "invitations": [i.simple_serialize() for i in self.invitations],
+            "starts_at": datetime_to_str(self.starts_at),
         }
-        if for_host:
-            if self.honoree is None:
-                data["honoree"] = None
-            else:
-                data["honoree"] = {
-                    "id": self.honoree.id,
-                    "name": self.honoree.profile()["name"],
-                }
+
+    def serialize(self):
+        data = self.simple_serialize()
+        data["location"] = self.location
+        data["description"] = self.description
+        data["host"] = self.host.simple_serialize()
+        data["invitations"] = [i.simple_serialize() for i in self.invitations]
         return data
 
 
-INVITATION_STATUSES = ["pending", "going", "maybe", "declined"]
-RSVP_STATUSES = ["going", "maybe", "declined"]
+INVITATION_STATUSES = ["pending", "accepted", "declined"]
 
 
 class Invitation(db.Model):
@@ -521,11 +480,18 @@ class Invitation(db.Model):
     )
 
     def simple_serialize(self):
-        """
-        An invitation as it appears inside an event
-        """
+        """Used inside an Event"""
         return {
-            "user": self.receiver.simple_serialize(),
+            "id": self.id,
+            "receiver": self.receiver.simple_serialize(),
+            "status": self.status,
+        }
+
+    def serialize(self):
+        """Used in a user's invitation list"""
+        return {
+            "id": self.id,
+            "event": self.event.simple_serialize(),
             "status": self.status,
         }
 

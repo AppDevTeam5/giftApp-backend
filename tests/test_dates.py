@@ -16,7 +16,7 @@ def _event(client, headers, title, day):
     """
     response = client.post(
         "/api/events/",
-        json={"title": title, "starts_at": "%sT12:00:00Z" % day.isoformat()},
+        json={"title": title, "starts_at": "%sT12:00:00" % day.isoformat()},
         headers=headers,
     )
     assert_status(response, 201)
@@ -26,7 +26,7 @@ def _event(client, headers, title, day):
 def test_upcoming_window(client, register_and_login, app):
     """
     The default window is 30 days and includes birthdays, special days,
-    festivals, hosted events, and invitations answered going or maybe
+    festivals, hosted events and accepted invitations only
     """
     grace_birthday = days_from_today(50)
     ada = register_and_login(name="Ada")
@@ -54,7 +54,7 @@ def test_upcoming_window(client, register_and_login, app):
     anniversary = days_from_today(2)
     created = client.post(
         "/api/special-days/",
-        json={"name": "Anniversary", "date": anniversary.isoformat(), "repeats_yearly": True},
+        json={"name": "Anniversary", "date": anniversary.isoformat(), "recurring": True},
         headers=ada,
     )
     assert_status(created, 201)
@@ -85,23 +85,25 @@ def test_upcoming_window(client, register_and_login, app):
     accepted_id = _event(client, grace, "Accepted party", days_from_today(4))
     declined_id = _event(client, grace, "Declined party", days_from_today(7))
 
+    invitations = {}
     for event_id in (pending_id, accepted_id, declined_id):
         invited = client.post(
             "/api/events/%s/invitations/" % event_id,
-            json={"user_ids": [ada_id]},
+            json={"user_id": ada_id},
             headers=grace,
         )
         assert_status(invited, 201)
+        invitations[event_id] = body(invited)["id"]
     assert_status(
-        client.post("/api/events/%s/rsvp/" % accepted_id, json={"status": "going"}, headers=ada),
+        client.post("/api/invitations/%s/accept/" % invitations[accepted_id], headers=ada),
         200,
     )
     assert_status(
-        client.post("/api/events/%s/rsvp/" % declined_id, json={"status": "declined"}, headers=ada),
+        client.post("/api/invitations/%s/decline/" % invitations[declined_id], headers=ada),
         200,
     )
 
-    upcoming = body(client.get("/api/upcoming/", headers=ada))["entries"]
+    upcoming = body(client.get("/api/upcoming/", headers=ada))["upcoming"]
     expected = [
         ("event", "Hosted soon", days_from_today(1), hosted_id),
         ("special_day", "Anniversary", anniversary, anniversary_id),
@@ -110,7 +112,7 @@ def test_upcoming_window(client, register_and_login, app):
         ("birthday", "Sam's birthday", soon_birthday, None),
         ("event", "Hosted edge", days_from_today(30), edge_id),
     ]
-    assert [(item["type"], item["title"], item["date"]) for item in upcoming] == [
+    assert [(item["kind"], item["name"], item["date"]) for item in upcoming] == [
         (kind, name, when.isoformat()) for kind, name, when, _event_id in expected
     ]
     assert upcoming[0]["days_left"] == 1
@@ -119,8 +121,8 @@ def test_upcoming_window(client, register_and_login, app):
     assert upcoming[2]["special_day_id"] == festival_id
     assert "person_id" in upcoming[4]
 
-    shorter = body(client.get("/api/upcoming/?days=4", headers=ada))["entries"]
-    assert [item["title"] for item in shorter] == [
+    shorter = body(client.get("/api/upcoming/?days=4", headers=ada))["upcoming"]
+    assert [item["name"] for item in shorter] == [
         "Hosted soon",
         "Anniversary",
         "Test Festival",
@@ -135,19 +137,19 @@ def test_upcoming_day_bounds(client, register_and_login):
     headers = register_and_login()
     today = client.post(
         "/api/special-days/",
-        json={"name": "Today", "date": datetime.date.today().isoformat(), "repeats_yearly": False},
+        json={"name": "Today", "date": datetime.date.today().isoformat(), "recurring": False},
         headers=headers,
     )
     assert_status(today, 201)
     tomorrow = days_from_today(1)
     assert_status(client.post(
         "/api/special-days/",
-        json={"name": "Tomorrow", "date": tomorrow.isoformat(), "repeats_yearly": False},
+        json={"name": "Tomorrow", "date": tomorrow.isoformat(), "recurring": False},
         headers=headers,
     ), 201)
 
-    only_today = body(client.get("/api/upcoming/?days=0", headers=headers))["entries"]
-    assert [item["title"] for item in only_today] == ["Today"]
+    only_today = body(client.get("/api/upcoming/?days=0", headers=headers))["upcoming"]
+    assert [item["name"] for item in only_today] == ["Today"]
     assert only_today[0]["days_left"] == 0
 
     assert_status(client.get("/api/upcoming/?days=366", headers=headers), 200)
@@ -191,12 +193,11 @@ def test_feb29_birthday_moves_to_feb28_in_a_common_year(client, register_and_log
     if expected < today:
         expected = on(today.year + 1)
 
-    upcoming = body(client.get("/api/upcoming/?days=366", headers=headers))["entries"]
-    match = [item for item in upcoming if item["title"] == "Leap's birthday"]
+    upcoming = body(client.get("/api/upcoming/?days=366", headers=headers))["upcoming"]
+    match = [item for item in upcoming if item["name"] == "Leap's birthday"]
     assert len(match) == 1
     assert match[0]["date"] == expected.isoformat()
-    assert match[0]["type"] == "birthday"
-    assert match[0]["turning"] is None
+    assert match[0]["kind"] == "birthday"
 
 
 def test_special_day_occurrences_and_ownership(client, register_and_login, app):
@@ -212,19 +213,19 @@ def test_special_day_occurrences_and_ownership(client, register_and_login, app):
     last_year = datetime.date(soon.year - 1, soon.month, soon.day)
     recurring = client.post(
         "/api/special-days/",
-        json={"name": "Repeats", "date": last_year.isoformat(), "repeats_yearly": True},
+        json={"name": "Repeats", "date": last_year.isoformat(), "recurring": True},
         headers=ada,
     )
     assert_status(recurring, 201)
     past = client.post(
         "/api/special-days/",
-        json={"name": "Already happened", "date": days_from_today(-1).isoformat(), "repeats_yearly": False},
+        json={"name": "Already happened", "date": days_from_today(-1).isoformat(), "recurring": False},
         headers=ada,
     )
     assert_status(past, 201)
 
-    upcoming = body(client.get("/api/upcoming/?days=30", headers=ada))["entries"]
-    assert [item["title"] for item in upcoming] == ["Repeats"]
+    upcoming = body(client.get("/api/upcoming/?days=30", headers=ada))["upcoming"]
+    assert [item["name"] for item in upcoming] == ["Repeats"]
     assert upcoming[0]["date"] == soon.isoformat()
 
     missing = client.post("/api/special-days/", json={"name": "No date"}, headers=ada)
@@ -237,26 +238,26 @@ def test_special_day_occurrences_and_ownership(client, register_and_login, app):
     assert_status(bad_date, 400)
     bad_flag = client.post(
         "/api/special-days/",
-        json={"name": "Nope", "date": "2026-04-01", "repeats_yearly": "yes"},
+        json={"name": "Nope", "date": "2026-04-01", "recurring": "yes"},
         headers=ada,
     )
     assert_status(bad_flag, 400)
 
     kickoff = client.post(
         "/api/special-days/",
-        json={"name": "Kickoff", "date": "2027-01-15", "repeats_yearly": False},
+        json={"name": "Kickoff", "date": "2027-01-15", "recurring": False},
         headers=ada,
     )
     assert_status(kickoff, 201)
-    assert body(kickoff)["repeats_yearly"] is False
-    assert body(kickoff)["is_festival"] is False
+    assert body(kickoff)["recurring"] is False
+    assert body(kickoff)["shared"] is False
     spring = client.post(
         "/api/special-days/",
         json={"name": "Spring", "date": "2020-03-01"},
         headers=ada,
     )
     assert_status(spring, 201)
-    assert body(spring)["repeats_yearly"] is True
+    assert body(spring)["recurring"] is True
     secret = client.post(
         "/api/special-days/",
         json={"name": "Secret", "date": "2026-04-01"},
@@ -281,9 +282,9 @@ def test_special_day_occurrences_and_ownership(client, register_and_login, app):
     assert month_day == sorted(month_day)
     by_name = {day["name"]: day for day in listed}
     assert "Secret" not in by_name
-    assert by_name["Shared June"]["is_festival"] is True
+    assert by_name["Shared June"]["shared"] is True
     assert by_name["Shared June"]["date"] == "2026-06-01"
-    assert by_name["Kickoff"]["is_festival"] is False
+    assert by_name["Kickoff"]["shared"] is False
     assert by_name["Kickoff"]["date"] == "2027-01-15"
     assert by_name["Spring"]["date"] == "2020-03-01"
     # January is listed before March even though the March row is from 2020.
@@ -307,33 +308,3 @@ def test_special_day_occurrences_and_ownership(client, register_and_login, app):
     assert "Secret" in grace_list
     assert "Kickoff" not in grace_list
     assert "Shared June" in grace_list
-
-
-def test_calendar_range(client, register_and_login):
-    """
-    Calendar returns the same kinds of entries for an inclusive range, with no days_left
-    """
-    headers = register_and_login()
-    assert_status(client.get("/api/calendar/", headers=headers), 400)
-    backwards = client.get("/api/calendar/?start=2027-02-01&end=2027-01-01", headers=headers)
-    assert_status(backwards, 400)
-    created = client.post(
-        "/api/special-days/",
-        json={"name": "Kickoff", "date": "2027-01-15", "repeats_yearly": False},
-        headers=headers,
-    )
-    assert_status(created, 201)
-    client.post(
-        "/api/events/",
-        json={"title": "January dinner", "starts_at": "2027-01-20T19:00:00Z"},
-        headers=headers,
-    )
-    listed = body(client.get("/api/calendar/?start=2027-01-01&end=2027-01-31", headers=headers))
-    assert "entries" in listed
-    titles = [item["title"] for item in listed["entries"]]
-    assert "Kickoff" in titles
-    assert "January dinner" in titles
-    assert all("days_left" not in item for item in listed["entries"])
-    dinner = [item for item in listed["entries"] if item["title"] == "January dinner"][0]
-    assert dinner["starts_at"] == "2027-01-20T19:00:00Z"
-    assert dinner["type"] == "event"

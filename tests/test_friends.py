@@ -56,7 +56,7 @@ def test_friend_request_rules(client, register_and_login):
 
     declined = client.post("/api/friends/requests/%s/decline/" % request_id, headers=grace)
     assert_status(declined, 200)
-    assert body(declined) == {"message": "Declined"}
+    assert body(declined) == {"message": "Friend request declined"}
     assert body(client.get("/api/friends/requests/", headers=ada)) == {"received": [], "sent": []}
 
     # The row is gone, so Ada can ask again.
@@ -89,12 +89,11 @@ def test_accept_creates_linked_contacts(client, register_and_login):
     assert ada_friends[0]["name"] == "Grace"
     assert ada_friends[0]["birth_month"] == 12
     assert ada_friends[0]["birth_day"] == 9
-    assert "person_id" not in ada_friends[0]
+    assert ada_friends[0]["person_id"] is not None
     assert grace_friends[0]["id"] == ada_id
+    assert grace_friends[0]["person_id"] is not None
 
-    ada_people = body(client.get("/api/people/", headers=ada))["people"]
-    assert len(ada_people) == 1
-    ada_contact = body(client.get("/api/people/%s/" % ada_people[0]["id"], headers=ada))
+    ada_contact = body(client.get("/api/people/%s/" % ada_friends[0]["person_id"], headers=ada))
     assert ada_contact["linked_user_id"] == grace_id
     assert ada_contact["relationship"] == "friend"
     assert ada_contact["name"] == "Grace"
@@ -142,7 +141,7 @@ def test_accept_links_a_matching_manual_contact(client, register_and_login):
 
 def test_search_users_by_name_or_email(client, register_and_login):
     """
-    Search returns other users' id and name, and not me
+    Search returns other users and how they relate to me
     """
     ada = register_and_login(name="Ada Lovelace", email="ada@example.com")
     grace = register_and_login(name="Grace Hopper", email="grace@example.com")
@@ -158,10 +157,14 @@ def test_search_users_by_name_or_email(client, register_and_login):
     assert self_search["users"] == []
 
     found = body(client.get("/api/users/search/?q=grace", headers=ada))["users"]
-    assert found == [{"id": grace_id, "name": "Grace Hopper"}]
+    assert found == [{"id": grace_id, "name": "Grace Hopper", "friend_status": None}]
 
     by_email = body(client.get("/api/users/search/?q=GRACE@example", headers=ada))["users"]
     assert [user["id"] for user in by_email] == [grace_id]
+
+    client.post("/api/friends/requests/", json={"user_id": grace_id}, headers=ada)
+    after = body(client.get("/api/users/search/?q=Hopper", headers=ada))["users"]
+    assert after[0]["friend_status"] == "request_sent"
 
 
 def test_remove_friend_unlinks_contacts_and_releases_claims(client, register_and_login):
@@ -205,7 +208,7 @@ def test_remove_friend_unlinks_contacts_and_releases_claims(client, register_and
     assert_status(not_friends, 404)
     removed = client.delete("/api/friends/%s/" % grace_id, headers=ada)
     assert_status(removed, 200)
-    assert body(removed) == {"message": "Removed"}
+    assert body(removed) == {"message": "Friend removed"}
     assert body(client.get("/api/friends/", headers=ada))["friends"] == []
     assert body(client.get("/api/friends/", headers=grace))["friends"] == []
 
@@ -213,7 +216,7 @@ def test_remove_friend_unlinks_contacts_and_releases_claims(client, register_and
     assert contact["linked_user_id"] is None
     assert contact["name"] == "Grace Hopper"
     assert contact["budget"] == 25
-    assert [item["name"] for item in contact["gifts"]] == ["Tea", "Mug"]
+    assert [item["name"] for item in contact["gifts"]] == ["Tea"]
 
     # Claims are released: after they reconnect, both items are free again.
     become_friends(client, ada, grace)

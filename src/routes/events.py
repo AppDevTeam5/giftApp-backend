@@ -2,55 +2,50 @@
 Group celebration events and invitations.  Owner: Alya
 
 Routes:
-  GET    /api/events/                         events I host, and events I am invited to
-  POST   /api/events/                         create an event
-  GET    /api/events/<id>/                    one event (host, and guests who have not declined)
-  PATCH  /api/events/<id>/                    edit (host only)
-  DELETE /api/events/<id>/                    delete (host only)
-  POST   /api/events/<id>/invitations/        invite friends {user_ids} (host only)
-  DELETE /api/events/<id>/invitations/<uid>/  cancel an invitation (host only)
-  POST   /api/events/<id>/rsvp/               {status: going, maybe, or declined}
+  GET    /api/events/                           events I host or accepted
+  POST   /api/events/                           create {title, starts_at, location, description}
+  GET    /api/events/<id>/                      one event (host, and guests who have not declined)
+  PATCH  /api/events/<id>/                      edit (host only)
+  DELETE /api/events/<id>/                      delete (host only)
+  POST   /api/events/<id>/invitations/          invite a friend {user_id} (host only)
+  DELETE /api/events/<id>/invitations/<uid>/    cancel an invitation / remove a guest (host only)
+  GET    /api/invitations/?status=pending       invitations I received
+  POST   /api/invitations/<id>/accept/          say yes (I become a guest)
+  POST   /api/invitations/<id>/decline/         say no (also works to leave after accepting)
 
-Times are UTC, "YYYY-MM-DDTHH:MM:SSZ".
-If the honoree is linked to an app user, that user never sees the event.
+The guests of an event are the users who accepted their invitation.
+starts_at is sent as "YYYY-MM-DDTHH:MM:SS".
 """
 
 import datetime
 
-from flask import Blueprint
+from flask import Blueprint, request
 
-from db import RSVP_STATUSES, Event, Invitation, Person, User, db
+from db import INVITATION_STATUSES, Event, Invitation, User, db
 from routes.friends import are_friends
 from utils import check_strings, failure_response, get_body, get_current_user, success_response
 
 events_bp = Blueprint("events", __name__)
 
-EVENT_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-SEEING_STATUSES = ["pending", "going", "maybe"]
+EDITABLE_FIELDS = ["title", "starts_at", "location", "description"]
 
 
 # ---------- helper functions ----------
 
 
-def parse_event_time(value):
+def parse_starts_at(value):
     """
-    Turns "YYYY-MM-DDTHH:MM:SSZ" into a naive UTC datetime, or None.
+    Turns "YYYY-MM-DDTHH:MM:SS" text into a naive local datetime, or None.
 
-    The Z is required. An offset or a time with no zone is rejected.
+    strptime accepts the same strings on Python 3.10 through 3.13.
+    A time-zone suffix or any other shape is rejected, not stored without it.
     """
     if not isinstance(value, str):
         return None
     try:
-        return datetime.datetime.strptime(value, EVENT_TIME_FORMAT)
+        return datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%S")
     except ValueError:
         return None
-
-
-def event_json(event, user):
-    """
-    The event as `user` may see it. The honoree is included for the host only.
-    """
-    return event.serialize(for_host=event.host_id == user.id)
 
 
 def find_invitation(event, user):
@@ -66,13 +61,11 @@ def get_visible_event(user, event_id):
     Returns (event, None) if allowed, or (None, error_response) if not.
     """
     event = Event.query.filter_by(id=event_id).first()
-    # A surprise honoree gets the same answer as a missing event.
-    if event is None or event.hidden_from(user):
+    if event is None:
         return None, failure_response("Event not found")
     invitation = find_invitation(event, user)
-    if event.host_id != user.id and (
-        invitation is None or invitation.status not in SEEING_STATUSES
-    ):
+    # A declined guest is no longer part of the event.
+    if event.host_id != user.id and (invitation is None or invitation.status == "declined"):
         return None, failure_response("You are not part of this event", 403)
     return event, None
 
@@ -90,19 +83,17 @@ def get_my_event(user, event_id):
     return event, None
 
 
-def check_honoree(user, person_id):
+def get_my_invitation(user, invitation_id):
     """
-    Returns (person, None) when `person_id` is one of `user`'s contacts.
-    None means the field was not sent. An error response means it is invalid.
+    Finds an invitation that `user` received.
+    Returns (invitation, None) if allowed, or (None, error_response) if not.
     """
-    if person_id is None:
-        return None, None
-    if isinstance(person_id, bool) or not isinstance(person_id, int):
-        return None, failure_response("honoree_person_id must be a contact id", 400)
-    person = Person.query.filter_by(id=person_id, user_id=user.id).first()
-    if person is None:
-        return None, failure_response("Contact not found")
-    return person, None
+    invitation = Invitation.query.filter_by(id=invitation_id).first()
+    if invitation is None:
+        return None, failure_response("Invitation not found")
+    if invitation.receiver_id != user.id:
+        return None, failure_response("Only the receiver can answer this invitation", 403)
+    return invitation, None
 
 
 # ---------- events ----------
@@ -111,24 +102,24 @@ def check_honoree(user, person_id):
 @events_bp.route("/api/events/")
 def get_events():
     """
-    Returns the events the logged-in user hosts and the ones they are invited to
+    Returns the events the logged-in user hosts and the ones they accepted
     """
     # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    invited = [
+    going = [
         invitation.event
         for invitation in user.invitations
-        if invitation.status in SEEING_STATUSES and not invitation.event.hidden_from(user)
+        if invitation.status == "accepted"
     ]
     hosting = sorted(user.hosted_events, key=lambda event: event.starts_at)
-    invited.sort(key=lambda event: event.starts_at)
+    going.sort(key=lambda event: event.starts_at)
     return success_response(
         {
-            "hosting": [event_json(event, user) for event in hosting],
-            "invited": [event_json(event, user) for event in invited],
+            "hosting": [event.simple_serialize() for event in hosting],
+            "going": [event.simple_serialize() for event in going],
         }
     )
 
@@ -153,30 +144,22 @@ def create_event():
     if not title or (isinstance(title, str) and not title.strip()) or body.get("starts_at") is None:
         return failure_response("Missing title or starts_at", 400)
 
-    starts_at = parse_event_time(body.get("starts_at"))
+    # Check the date-time
+    starts_at = parse_starts_at(body.get("starts_at"))
     if starts_at is None:
-        return failure_response("starts_at must be YYYY-MM-DDTHH:MM:SSZ", 400)
-    ends_at = None
-    if body.get("ends_at") is not None:
-        ends_at = parse_event_time(body.get("ends_at"))
-        if ends_at is None:
-            return failure_response("ends_at must be YYYY-MM-DDTHH:MM:SSZ", 400)
-    honoree, error = check_honoree(user, body.get("honoree_person_id"))
-    if error:
-        return error
+        return failure_response("starts_at must be YYYY-MM-DDTHH:MM:SS", 400)
 
+    # All checks passed --> create the row
     event = Event(
         host_id=user.id,
         title=title,
         starts_at=starts_at,
-        ends_at=ends_at,
         location=body.get("location"),
         description=body.get("description"),
-        honoree_person_id=None if honoree is None else honoree.id,
     )
     db.session.add(event)
     db.session.commit()
-    return success_response(event_json(event, user), 201)
+    return success_response(event.serialize(), 201)
 
 
 @events_bp.route("/api/events/<int:event_id>/")
@@ -193,7 +176,7 @@ def get_event(event_id):
     event, error = get_visible_event(user, event_id)
     if error is not None:
         return error
-    return success_response(event_json(event, user))
+    return success_response(event.serialize())
 
 
 @events_bp.route("/api/events/<int:event_id>/", methods=["PATCH"])
@@ -218,32 +201,18 @@ def update_event(event_id):
         return failure_response(string_error, 400)
     if "title" in body and isinstance(body["title"], str) and not body["title"].strip():
         return failure_response("title cannot be empty", 400)
+    starts_at = None
     if "starts_at" in body:
-        starts_at = parse_event_time(body["starts_at"])
+        starts_at = parse_starts_at(body["starts_at"])
         if starts_at is None:
-            return failure_response("starts_at must be YYYY-MM-DDTHH:MM:SSZ", 400)
-        event.starts_at = starts_at
-    if "ends_at" in body:
-        if body["ends_at"] is None:
-            event.ends_at = None
-        else:
-            ends_at = parse_event_time(body["ends_at"])
-            if ends_at is None:
-                return failure_response("ends_at must be YYYY-MM-DDTHH:MM:SSZ", 400)
-            event.ends_at = ends_at
-    if "honoree_person_id" in body:
-        if body["honoree_person_id"] is None:
-            event.honoree_person_id = None
-        else:
-            honoree, error = check_honoree(user, body["honoree_person_id"])
-            if error:
-                return error
-            event.honoree_person_id = honoree.id
-    for field in ("title", "location", "description"):
+            return failure_response("starts_at must be YYYY-MM-DDTHH:MM:SS", 400)
+
+    # All checks passed --> update the fields that were sent
+    for field in EDITABLE_FIELDS:
         if field in body:
-            setattr(event, field, body[field])
+            setattr(event, field, starts_at if field == "starts_at" else body[field])
     db.session.commit()
-    return success_response(event_json(event, user))
+    return success_response(event.serialize())
 
 
 @events_bp.route("/api/events/<int:event_id>/", methods=["DELETE"])
@@ -261,7 +230,7 @@ def delete_event(event_id):
     if error is not None:
         return error
 
-    data = event_json(event, user)
+    data = event.simple_serialize()
     db.session.delete(event)
     db.session.commit()
     return success_response(data)
@@ -286,35 +255,37 @@ def invite_to_event(event_id):
     if error is not None:
         return error
 
+    # Read the body
     body = get_body()
-    user_ids = body.get("user_ids")
-    if not isinstance(user_ids, list) or not user_ids:
-        return failure_response("Missing user_ids", 400)
-    if any(isinstance(user_id, bool) or not isinstance(user_id, int) for user_id in user_ids):
-        return failure_response("user_ids must be a list of user ids", 400)
+    other_id = body.get("user_id")
+    if other_id is None:
+        return failure_response("Missing user_id", 400)
 
-    # Check every id before writing, so a bad id does not invite the others.
-    invites = []
-    for other_id in dict.fromkeys(user_ids):
-        if other_id == user.id:
-            return failure_response("You are already the host", 400)
-        other = User.query.filter_by(id=other_id).first()
-        if other is None:
-            return failure_response("User not found")
-        if not are_friends(user, other):
-            return failure_response("You can only invite your friends", 400)
-        invitation = find_invitation(event, other)
-        if invitation is not None and invitation.status != "declined":
+    # Not yourself
+    if other_id == user.id:
+        return failure_response("You are already the host", 400)
+
+    # Check whether the other user exists and is a friend
+    other = User.query.filter_by(id=other_id).first()
+    if other is None:
+        return failure_response("User not found")
+    if not are_friends(user, other):
+        return failure_response("You can only invite your friends", 403)
+
+    # Already invited?
+    invitation = find_invitation(event, other)
+    if invitation is not None:
+        if invitation.status != "declined":
             return failure_response("This user is already invited", 409)
-        invites.append((other, invitation))
+        invitation.status = "pending"
+        db.session.commit()
+        return success_response(invitation.simple_serialize())
 
-    for other, invitation in invites:
-        if invitation is None:
-            db.session.add(Invitation(event_id=event.id, receiver_id=other.id))
-        else:
-            invitation.status = "pending"
+    # All checks passed --> create the row
+    invitation = Invitation(event_id=event.id, receiver_id=other.id)
+    db.session.add(invitation)
     db.session.commit()
-    return success_response(event_json(event, user), 201)
+    return success_response(invitation.simple_serialize(), 201)
 
 
 @events_bp.route("/api/events/<int:event_id>/invitations/<int:other_id>/", methods=["DELETE"])
@@ -337,30 +308,74 @@ def remove_invitation(event_id, other_id):
     if invitation is None:
         return failure_response("This user is not invited")
 
+    data = invitation.simple_serialize()
     db.session.delete(invitation)
     db.session.commit()
-    return success_response(event_json(event, user))
+    return success_response(data)
 
 
-@events_bp.route("/api/events/<int:event_id>/rsvp/", methods=["POST"])
-def rsvp(event_id):
+@events_bp.route("/api/invitations/")
+def get_my_invitations():
     """
-    Sets my invitation to going, maybe, or declined
+    Returns the invitations the logged-in user received, newest event first.
+    ?status=pending (or accepted / declined) filters them.
     """
+    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    event = Event.query.filter_by(id=event_id).first()
-    if event is None or event.hidden_from(user):
-        return failure_response("Event not found")
-    invitation = find_invitation(event, user)
-    if invitation is None:
-        return failure_response("You are not invited to this event", 403)
+    # Read ?status=
+    status = request.args.get("status")
+    if status is not None and status not in INVITATION_STATUSES:
+        return failure_response("status must be pending, accepted or declined", 400)
 
-    status = get_body().get("status")
-    if status not in RSVP_STATUSES:
-        return failure_response("status must be going, maybe or declined", 400)
-    invitation.status = status
+    invitations = [
+        invitation
+        for invitation in user.invitations
+        if status is None or invitation.status == status
+    ]
+    invitations.sort(key=lambda invitation: invitation.event.starts_at)
+    return success_response(
+        {"invitations": [invitation.serialize() for invitation in invitations]}
+    )
+
+
+@events_bp.route("/api/invitations/<int:invitation_id>/accept/", methods=["POST"])
+def accept_invitation(invitation_id):
+    """
+    Accepts an invitation: the user becomes a guest of the event
+    """
+    # Logged in?
+    user = get_current_user()
+    if user is None:
+        return failure_response("Invalid or expired session token", 401)
+
+    # Is it this user's invitation?
+    invitation, error = get_my_invitation(user, invitation_id)
+    if error is not None:
+        return error
+
+    invitation.status = "accepted"
     db.session.commit()
-    return success_response(invitation.simple_serialize())
+    return success_response(invitation.serialize())
+
+
+@events_bp.route("/api/invitations/<int:invitation_id>/decline/", methods=["POST"])
+def decline_invitation(invitation_id):
+    """
+    Declines an invitation. Also used to leave an event after accepting.
+    """
+    # Logged in?
+    user = get_current_user()
+    if user is None:
+        return failure_response("Invalid or expired session token", 401)
+
+    # Is it this user's invitation?
+    invitation, error = get_my_invitation(user, invitation_id)
+    if error is not None:
+        return error
+
+    invitation.status = "declined"
+    db.session.commit()
+    return success_response(invitation.serialize())

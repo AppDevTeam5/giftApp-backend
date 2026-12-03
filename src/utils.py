@@ -5,7 +5,7 @@ Shared helpers used by every route file.
 import json
 import re
 
-from flask import Response, request
+from flask import request
 
 from db import User, hash_token
 
@@ -17,16 +17,14 @@ def success_response(data, code=200):
     """
     Returns a JSON success response with the given data and status code
     """
-    return Response(json.dumps(data), status=code, mimetype="application/json")
+    return json.dumps(data), code
 
 
 def failure_response(message, code=404):
     """
     Returns a JSON error response with the given message and status code
     """
-    return Response(
-        json.dumps({"error": message}), status=code, mimetype="application/json"
-    )
+    return json.dumps({"error": message}), code
 
 
 def check_strings(body, fields):

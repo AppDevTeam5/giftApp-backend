@@ -104,12 +104,13 @@ def budget_summary(user, year):
             continue
         people.append(
             {
-                "person": {"id": person.id, "name": person.profile()["name"]},
+                "person": person.simple_serialize(),
                 "budget": person.budget,
                 "spent": person_spent,
                 "remaining": round(person.budget - person_spent, 2)
                 if person.budget is not None
                 else None,
+                "over_budget": person.budget is not None and person_spent > person.budget,
             }
         )
     people.sort(key=lambda p: p["spent"], reverse=True)
@@ -120,6 +121,7 @@ def budget_summary(user, year):
         "yearly_budget": user.yearly_budget,
         "spent": total_spent,
         "remaining": round(user.yearly_budget - total_spent, 2),
+        "over_budget": total_spent > user.yearly_budget,
         "people": people,
     }
 
@@ -134,11 +136,8 @@ def with_budget_warnings(gift, user):
         year = gift.date.year
         person = gift.person
         person_spent = spent(person.gifts, year)
-        person_over = person.budget is not None and person_spent > person.budget
-        summary = budget_summary(user, year)
-        yearly_over = summary["spent"] > summary["yearly_budget"]
-        if person_over or yearly_over:
-            data["over_budget"] = True
+        data["person_over_budget"] = person.budget is not None and person_spent > person.budget
+        data["over_yearly_budget"] = budget_summary(user, year)["over_budget"]
     return data
 
 

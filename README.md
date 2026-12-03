@@ -97,9 +97,9 @@ per year. Running the script again does not create duplicates.
 
 ## Calling the API
 
-`docs/API.md` lists every route, body, and error. `docs/postman_collection.json`
+`docs/Gift_App_API.pdf` is the contract to send to the frontend. `docs/API.md` is the same API in Markdown. `docs/postman_collection.json`
 walks the main story: register, login, profile, friend request, accept, wishlist,
-claim, contact, gift, budget, special day, event, invite, RSVP, suggestions.
+claim, contact, gift, budget, special day, event, invite, accept, suggestions.
 
 In Postman, import that file, set `base_url` if you are not on port 8000, and
 run the requests from top to bottom. The session token goes in
@@ -107,9 +107,9 @@ Authorization → Bearer Token.
 
 ## Conventions
 
-- Dates are `"YYYY-MM-DD"`. Event times are UTC `"YYYY-MM-DDTHH:MM:SSZ"`.
+- Dates are `"YYYY-MM-DD"`. Event times are local `"YYYY-MM-DDTHH:MM:SS"` with no zone.
 - Errors look like `{"error": "message"}` with status 400, 401, 403, 404, 409, 429, or 503.
-- The response body is JSON. The `Content-Type` header is `application/json`.
+- The response body is JSON. The `Content-Type` header is `text/html`.
 - Every protected route starts with `user = get_current_user()` and returns 401 if that is `None`.
 - Session and update tokens are returned once. The database stores only their sha256 digest.
 - Five failed logins for the same email within 15 minutes return 429.
