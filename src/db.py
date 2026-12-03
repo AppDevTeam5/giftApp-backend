@@ -94,6 +94,13 @@ class User(db.Model):
         back_populates="receiver", 
         cascade="delete"
     )
+    # gift and event ideas this user asked for
+    suggestions = db.relationship(
+        "Suggestion",
+        foreign_keys="Suggestion.user_id",
+        back_populates="owner",
+        cascade="delete",
+    )
 
     def __init__(self, **kwargs):
         """
@@ -196,6 +203,7 @@ class Person(db.Model):
     owner = db.relationship("User", foreign_keys=[user_id], back_populates="people")
     linked_user = db.relationship("User", foreign_keys=[linked_user_id])
     gifts = db.relationship("Gift", back_populates="person", cascade="delete")
+    suggestions = db.relationship("Suggestion", back_populates="person", cascade="delete")
 
     # Helpers
     def profile(self):
@@ -404,6 +412,7 @@ class Event(db.Model):
     invitations = db.relationship(
         "Invitation", back_populates="event", cascade="delete"
     )
+    suggestions = db.relationship("Suggestion", back_populates="event", cascade="delete")
 
     # Helpers
     def guests(self):
@@ -466,3 +475,55 @@ class Invitation(db.Model):
             "event": self.event.simple_serialize(),
             "status": self.status,
         }
+
+
+SUGGESTION_TYPES = ["gift", "event"]
+SUGGESTION_STATUSES = ["new", "saved", "dismissed"]
+
+
+class Suggestion(db.Model):
+    """
+    One idea from a model call. Several rows share a batch_id when they
+    came from the same call. The owner is the user who asked.
+    """
+
+    __tablename__ = "suggestion"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    person_id = db.Column(db.Integer, db.ForeignKey("person.id"), nullable=True)
+    event_id = db.Column(db.Integer, db.ForeignKey("event.id"), nullable=True)
+    type = db.Column(db.String, nullable=False)  # "gift" or "event"
+    title = db.Column(db.String, nullable=False)
+    price = db.Column(db.Float, nullable=True)
+    reason = db.Column(db.Text, nullable=False)
+    status = db.Column(db.String, nullable=False, default="new")
+    batch_id = db.Column(db.String, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
+
+    owner = db.relationship("User", foreign_keys=[user_id], back_populates="suggestions")
+    person = db.relationship("Person", back_populates="suggestions")
+    event = db.relationship("Event", back_populates="suggestions")
+
+    def simple_serialize(self):
+        """
+        The short form: which idea this is and whether it was kept
+        """
+        return {
+            "id": self.id,
+            "type": self.type,
+            "title": self.title,
+            "status": self.status,
+        }
+
+    def serialize(self):
+        """
+        The full idea. Shopping links are added by the route, not stored.
+        """
+        data = self.simple_serialize()
+        data["person_id"] = self.person_id
+        data["event_id"] = self.event_id
+        data["price"] = round(self.price, 2) if self.price is not None else None
+        data["reason"] = self.reason
+        data["created_at"] = datetime_to_str(self.created_at)
+        return data

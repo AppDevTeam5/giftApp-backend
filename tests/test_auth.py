@@ -51,6 +51,10 @@ PROTECTED_ROUTES = [
     ("post", "/api/invitations/1/accept/"),
     ("post", "/api/invitations/1/decline/"),
     ("post", "/api/logout/"),
+    ("post", "/api/people/1/suggestions/"),
+    ("post", "/api/events/1/suggestions/"),
+    ("patch", "/api/suggestions/1/"),
+    ("post", "/api/suggestions/1/to-gift/"),
 ]
 
 
