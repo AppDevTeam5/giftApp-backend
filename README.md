@@ -46,6 +46,17 @@ python app.py
 
 Open http://localhost:8000/ and you should see `{"status": "ok"}`.
 
+## Run the tests
+
+```
+pip install -r requirements-dev.txt
+pytest
+```
+
+On Windows, run that from the project folder after `venv\Scripts\activate`.
+Pytest uses an in-memory database, so it does not touch your `giftapp.db`.
+GitHub Actions runs the same tests on Python 3.12 for every push and pull request.
+
 ## Logging in from Postman (once auth.py is written)
 
 1. `POST /api/register/` with `{"email": "...", "password": "...", "name": "..."}`
