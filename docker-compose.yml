@@ -1,7 +1,16 @@
 services:
   backend:
-    image: DOCKERHUB_USERNAME/giftapp-backend:latest
+    # No Docker Hub account was published for this repo. This is the GitHub
+    # org name, lowercased, which is what `docker push` expects.
+    image: appdevteam5/giftapp-backend:latest
     ports:
       - "8000:8000"
     env_file:
       - .env
+    environment:
+      DATABASE_FILE: /data/giftapp.db
+    volumes:
+      - giftapp-data:/data
+
+volumes:
+  giftapp-data:

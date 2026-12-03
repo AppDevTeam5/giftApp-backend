@@ -46,6 +46,21 @@ python app.py
 
 Open http://localhost:8000/ and you should see `{"status": "ok"}`.
 
+Starting the app applies the database migrations. To apply them on their own,
+from the `src` folder:
+
+```
+set FLASK_APP=app
+flask db upgrade
+```
+
+On macOS or Linux, use `export FLASK_APP=app` instead of `set`. See `DEPLOY.md`
+for running the same app on a Google Cloud VM.
+
+If you already have a `giftapp.db` from before these migrations, delete it.
+That file has the tables but no migration history, so `flask db upgrade`
+will refuse to recreate them.
+
 ## Run the tests
 
 ```
