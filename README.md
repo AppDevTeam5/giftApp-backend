@@ -101,15 +101,19 @@ python scripts/seed_festivals.py
 ```
 
 This adds New Year, Lunar New Year, Valentine's Day, Mother's Day, Father's Day,
-Dragon Boat Festival, Mid-Autumn Festival, Halloween, Thanksgiving, and Christmas
-for 2026 and 2027. Fixed dates are one repeating row. Moving dates are one row
-per year. Running the script again does not create duplicates.
+Dragon Boat Festival, Mid-Autumn Festival, Halloween, Thanksgiving, Juneteenth,
+Hanukkah, Christmas, and Kwanzaa for 2026 and 2027. Fixed dates are one repeating
+row. Moving dates are one row per year. Running the script again does not create
+duplicates. Lunar New Year is the Chinese New Year row and shows on `GET /api/days/`.
 
 ## Calling the API
 
-`docs/Gift_App_API.pdf` is the contract to send to the frontend. `docs/API.md` is the same API in Markdown. `docs/postman_collection.json`
+`docs/API.md` is the API, including the home feed, Plan Surprise, and Plan Together.
+`docs/Gift_App_API.pdf` was built by a one-off script that is not in this repo, so it
+still describes the API from before those screens. `docs/postman_collection.json`
 walks the main story: register, login, profile, friend request, accept, wishlist,
-claim, contact, gift, budget, special day, event, invite, accept, suggestions.
+claim, contact, gift, budget, special day, event, invite, accept, a count-up day,
+plan together, a task, a vote, a moment, then suggestions.
 
 In Postman, import that file, set `base_url` if you are not on port 8000, and
 run the requests from top to bottom. The session token goes in

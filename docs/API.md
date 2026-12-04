@@ -207,11 +207,14 @@ A contact object:
   "additional_info": null,
   "budget": null,
   "relationship": null,
+  "color": null,
+  "image_url": null,
+  "pinned": false,
   "gifts": []
 }
 ```
 
-For a linked contact, the profile fields come from the friend's account and stay up to date. `gifts` is the short gift form (`id`, `name`, `price`, `status`, `url`, `date`).
+For a linked contact, the profile fields come from the friend's account and stay up to date. `gifts` is the short gift form (`id`, `name`, `price`, `status`, `url`, `image_url`, `date`). `color` is a hex swatch or null. `image_url` is an `https` URL, an `asset:` name, or null. `pinned` is a boolean.
 
 ### `GET /api/people/`
 
@@ -219,7 +222,7 @@ For a linked contact, the profile fields come from the friend's account and stay
 
 ### `POST /api/people/`
 
-`name`, `birth_month`, and `birth_day` are required. Optional: `birth_year`, `mbti`, `hobbies`, `additional_info`, `budget`, `relationship`. `201` is the contact.
+`name`, `birth_month`, and `birth_day` are required. Optional: `birth_year`, `mbti`, `hobbies`, `additional_info`, `budget`, `relationship`, `color`, `image_url`, `pinned`. `201` is the contact.
 
 400 missing name or birthday, invalid birthday, a non-string text field, or `budget must be a number of 0 or more`.
 
@@ -231,7 +234,7 @@ The contact, including gifts. 404 `Contact not found` for another user's contact
 
 Same fields as create. `200` is the contact.
 
-A linked contact only accepts `budget` and `relationship`. Anything else is 400 `This contact's profile comes from your friend's account; only budget and relationship can be changed`.
+A linked contact rejects profile fields (`name`, birthday, `mbti`, `hobbies`, `additional_info`). `budget`, `relationship`, `color`, `image_url`, and `pinned` can still change. Sending a profile field is 400 `This contact's profile comes from your friend's account; only budget and relationship can be changed`.
 
 ### `DELETE /api/people/<id>/`
 
@@ -244,18 +247,20 @@ Session required. The owner of an item never sees a `claim` key.
 An item:
 
 ```json
-{"id": 1, "name": "Mug", "url": null, "price": 12.0, "note": null}
+{"id": 1, "name": "Mug", "url": "https://www.amazon.com/mug", "price": 12.0, "note": null, "kind": "gift", "image_url": null, "done": false, "source": "amazon.com"}
 ```
 
-A friend also gets `"claim": null`, `"by_you"`, or `"by_someone"`.
+`kind` is `gift` or `activity`. A new item is a gift when `kind` is omitted. `done` is only for activities. `source` is the link's host without a leading `www.`, or null.
+
+A friend also gets `"claim": null`, `"by_you"`, or `"by_someone"`. The owner never gets `claim`, including on Plan Surprise.
 
 ### `GET /api/wishlist/`
 
-`{"items": [...]}` with no claim key.
+`{"items": [...]}` with no claim key. Optional `?kind=gift` or `?kind=activity`. A bad kind is 400 `kind must be gift or activity`.
 
 ### `POST /api/wishlist/`
 
-`name` is required. Optional `url`, `price`, `note`. `201` is the item.
+`name` is required. Optional `url`, `price`, `note`, `kind`, `image_url`, `done`. `201` is the item. `done: true` on a gift is 400 `done is only for activities`.
 
 ### `PATCH /api/wishlist/<id>/`
 
@@ -267,7 +272,7 @@ Edits your item. 403 `This is not your wishlist item`. 404 `Wishlist item not fo
 
 ### `GET /api/users/<id>/wishlist/`
 
-Friends only.
+Friends only. Optional `?kind=gift` or `?kind=activity`, same 400 as your own list.
 
 ```json
 {"owner": {"id": 2, "name": "Grace"}, "items": []}
@@ -277,7 +282,7 @@ Friends only.
 
 ### `POST /api/wishlist/<id>/claim/`
 
-Claim a friend's item. `200` is the item with `"claim": "by_you"`.
+Claim a friend's gift. An activity is 400 `Activities cannot be claimed`. `200` is the item with `"claim": "by_you"`.
 
 400 `You cannot claim your own wishlist item`. 403 `You can only claim items of your friends`. 409 `You already claimed this item` or `Someone already claimed this item`.
 
@@ -298,6 +303,7 @@ A gift:
   "price": 12.0,
   "status": "idea",
   "url": null,
+  "image_url": null,
   "date": null,
   "person": {"id": 1, "name": "Sam", "birth_month": 3, "birth_day": 4}
 }
@@ -307,7 +313,7 @@ Bought and given gifts also include `person_over_budget` and `over_yearly_budget
 
 ### `POST /api/people/<id>/gifts/`
 
-`name` is required. Optional `price`, `status` (default `"idea"`), `url`, `date`. `201` is the gift. 404 `Contact not found`.
+`name` is required. Optional `price`, `status` (default `"idea"`), `url`, `image_url`, `date`. `201` is the gift. 404 `Contact not found`.
 
 ### `PATCH /api/gifts/<id>/`
 
@@ -346,21 +352,38 @@ Session required.
 {"upcoming": [{"kind": "birthday", "name": "Sam's birthday", "date": "2026-12-20", "days_left": 17, "person_id": 1}]}
 ```
 
-`kind` is `birthday`, `special_day`, `festival`, or `event`. Birthdays and recurring special days use month and day; February 29 is February 28 in a non-leap year. Events are ones you host or have accepted. Sorted by date, soonest first. The window is today through today plus `days`, inclusive. Supply `start=YYYY-MM-DD` to browse a different date window. The response echoes the requested `start` and `days_left` stays relative to today.
+`kind` is `birthday`, `special_day`, `festival`, or `event`. Every item includes `person_id` (null when the card is not tied to one of your contacts). Birthdays and recurring special days use month and day; February 29 is February 28 in a non-leap year. Events are ones you host or have accepted. Sorted by date, soonest first. The window is today through today plus `days`, inclusive. Supply `start=YYYY-MM-DD` to browse a different date window. The response echoes the requested `start` and `days_left` stays relative to today.
 
 ### `GET /api/special-days/`
 
 Your special days and the shared festivals.
 
 ```json
-{"special_days": [{"id": 1, "name": "Christmas", "date": "2026-12-25", "recurring": true, "shared": true}]}
+{
+  "special_days": [{
+    "id": 1,
+    "name": "Christmas",
+    "date": "2026-12-25",
+    "recurring": true,
+    "shared": true,
+    "count_type": "yearly",
+    "color": "#F28B82",
+    "image_url": null,
+    "reminder_days_before": null,
+    "pinned": false,
+    "person_id": null,
+    "event_id": null
+  }]
+}
 ```
 
-`shared` is true when `user_id` is null.
+`shared` is true when `user_id` is null. `recurring` is true only when `count_type` is `yearly`. Older rows with no `count_type` read as `yearly` when `recurring` was true, and `countdown` otherwise.
+
+`color` is one of `#F28B82`, `#FBBC04`, `#81C995`, `#78D9EC`, `#A7C0F2`, `#C5B4E3`. The first is the default. `image_url` is an `https` URL, `asset:` plus 1–64 letters, digits, `_` or `-`, or null. `http` is rejected. `reminder_days_before` is an integer from 0 to 30, or null.
 
 ### `POST /api/special-days/`
 
-`name` and `date` (`YYYY-MM-DD`) are required. `recurring` defaults to true and must be a boolean. `201` is the special day. A name of only spaces is 400 `Missing name or date`.
+`name` and `date` (`YYYY-MM-DD`) are required. `recurring` defaults to true and must be a boolean. `count_type` is `countdown`, `countup`, or `yearly`. Sending both and disagreeing is 400 `recurring must match count_type`. Optional `color`, `image_url`, `pinned`, `reminder_days_before`, `person_id`, `event_id`. `person_id` must be your contact (404 `Contact not found`). `event_id` must be an event you host or have accepted (404 `Event not found`). `201` is the special day. A name of only spaces is 400 `Missing name or date`.
 
 ### `DELETE /api/special-days/<id>/`
 
@@ -372,12 +395,14 @@ Shared festivals are loaded with `python scripts/seed_festivals.py`. Fixed dates
 
 Session required. Event times are local `YYYY-MM-DDTHH:MM:SS`.
 
-A short event is `{"id", "title", "starts_at"}`. A full event adds `location`, `description`, `host` (`{"id", "name"}`), and `invitations`.
+A short event is `{"id", "title", "starts_at"}`. A full event adds `location`, `description`, `host` (`{"id", "name"}`), `invitations`, `color` (default `#81C995`), `image_url`, `pinned`, `honoree` (`{"id", "name"}` or null), and `crew`.
+
+`crew` is the host (`"role": "host"`) plus every accepted guest (`"role": "guest"` or `"cohost"`). The host's pin is what guests see. `join_code` is not on the normal event. It is returned by the share-link route and on the plan payload for the host and co-hosts.
 
 An invitation inside an event:
 
 ```json
-{"id": 1, "receiver": {"id": 2, "name": "Grace"}, "status": "pending"}
+{"id": 1, "receiver": {"id": 2, "name": "Grace"}, "status": "pending", "role": "guest"}
 ```
 
 An invitation in your list:
@@ -400,7 +425,7 @@ Short events, soonest first. `going` is events whose invitation you accepted.
 
 ### `POST /api/events/`
 
-`title` and `starts_at` are required. Optional `location` and `description`. `201` is the full event. 400 `Missing title or starts_at` or `starts_at must be YYYY-MM-DDTHH:MM:SS`.
+`title` and `starts_at` are required. Optional `location`, `description`, `color`, `image_url`, `pinned`, and `honoree_user_id`. The honoree must be a friend (400 `The honoree must be a friend`, 404 `User not found`). `201` is the full event. 400 `Missing title or starts_at` or `starts_at must be YYYY-MM-DDTHH:MM:SS`.
 
 ### `GET /api/events/<id>/`
 
@@ -408,7 +433,7 @@ The full event. 404 `Event not found`. 403 if you are not the host and you have 
 
 ### `PATCH /api/events/<id>/`
 
-Host only. 403 `Only the host can do this`. An empty title is 400 `title cannot be empty`.
+Host or co-host. A guest still gets 403 `Only the host can do this`. An empty title is 400 `title cannot be empty`. Same optional fields as create.
 
 ### `DELETE /api/events/<id>/`
 
@@ -416,7 +441,7 @@ Host only. Deletes invitations too. `200` is the short event.
 
 ### `POST /api/events/<id>/invitations/`
 
-Host only. Body `{"user_id": 2}`. The user must be a friend. `201` is the invitation inside the event.
+Host or co-host. Body `{"user_id": 2}`. The user must be a friend. `201` is the invitation inside the event. A new invitation has `"role": "guest"`.
 
 400 `Missing user_id` or `You are already the host`. 403 `You can only invite your friends`. 404 `User not found`. 409 `This user is already invited`.
 
@@ -424,7 +449,11 @@ Inviting someone who declined sets the same row back to `pending` and returns `2
 
 ### `DELETE /api/events/<id>/invitations/<user_id>/`
 
-Host only. Cancels the invitation. `200` is the invitation. 404 `This user is not invited`.
+Host or co-host. Cancels the invitation. `200` is the invitation. 404 `This user is not invited`.
+
+### `PATCH /api/events/<id>/invitations/<user_id>/`
+
+Host only. Body `{"role": "guest"}` or `{"role": "cohost"}`. The guest must already have accepted. `200` is the invitation. 400 `role must be guest or cohost` or `Only an accepted guest can have a role`. A co-host cannot change roles.
 
 ### `GET /api/invitations/?status=pending`
 
@@ -447,6 +476,152 @@ A repeated decline returns 409. An accepted invitation can still be declined to 
 Also used to leave after accepting. Same errors as accept.
 
 Removing a friend deletes pending and accepted invitations between you. Declined rows stay, and that person can no longer open the event.
+
+## Home feed
+
+Session required. This is the full list, not the upcoming window. `GET /api/upcoming/` is unchanged apart from `person_id` on every item.
+
+### `GET /api/days/?filter=all`
+
+`filter` is `all` (default), `pinned`, `birthdays`, `events`, `countdown`, or `countup`. Anything else is 400.
+
+```json
+{
+  "days": [{
+    "kind": "special_day",
+    "id": 4,
+    "name": "Together",
+    "date": "2024-03-23",
+    "count_type": "countup",
+    "direction": "since",
+    "days": 987,
+    "color": "#F28B82",
+    "image_url": null,
+    "pinned": false,
+    "person_id": 2,
+    "event_id": null,
+    "next_milestone": {"day": 1000, "date": "2027-01-03", "days_left": 13},
+    "gift_status": "none",
+    "people": [{"id": 2, "name": "Grace"}]
+  }]
+}
+```
+
+`kind` is `special_day`, `festival`, `birthday`, or `event`. `direction` is `until` or `since`. `days` is never negative. A count-up's `date` is the start date and `days` is how many days have passed. Everything else counts down to the next date (`days` is 0 on the day). February 29 uses February 28 in a non-leap year.
+
+Pinned cards come first. Inside that, countdowns, yearly dates, birthdays, and events are soonest first. Count-ups are the longest stretch first.
+
+`gift_status` is null when no contact is linked. Otherwise `reserved` if you hold a claim on that friend's gift, else `bought` if a bought or given gift is dated on or after the previous occurrence, else `idea`, else `none`. A future one-off countdown or event has no previous occurrence, so a bought gift does not match until the date has arrived. For an event, the contact is your Person linked to `honoree_user_id`.
+
+`people` is the linked contact for a special day or birthday. For an event it is the host and accepted guests, and those `id`s are user ids. Festivals have `[]`. Festivals use color `#78D9EC` and image `asset:festival` when they have none stored. Birthdays default to `#FBBC04` and `asset:birthday`. Events default to `#81C995` and `asset:event`.
+
+### `GET /api/special-days/<id>/`
+
+One of your days, plus `milestones`, `next_milestone`, and `people`. A festival or someone else's day is 404 `Special day not found`.
+
+Count-up milestones include 100, 365, 500, every 1000, and each yearly anniversary (February 29 lands on February 28). The list is reached milestones newest first, then the next three. `next_milestone` is null unless `count_type` is `countup`.
+
+### `PATCH /api/special-days/<id>/`
+
+Same fields as create. Only the keys you send change. 404 for a festival or someone else's day.
+
+### `POST /api/special-days/<id>/milestones/`
+
+Body `{"day_number": 42}`. `201` is `{"day_number": 42, "custom": true, "done": false}`. A default number, or one that already exists, is 409 `That milestone is already on this day`.
+
+### `PATCH /api/special-days/<id>/milestones/<day_number>/`
+
+Body `{"done": true}`. Works for a default milestone too. `200` is `{day_number, done, custom}`. 404 `Milestone not found` when the number is neither a default nor one you added. `done` must be a boolean.
+
+### `DELETE /api/special-days/<id>/milestones/<day_number>/`
+
+Deletes a custom milestone. A default one is 404 `Milestone not found`.
+
+### `POST /api/special-days/<id>/plan-together/`
+
+Body `{"user_ids": [2, 3]}`. All of them must be friends, and none of them you. One failure rejects the whole list and creates nothing. 409 `This day already has a plan` when `event_id` is already set. `201` is the full event. The title is the day name. `starts_at` is the next occurrence at 18:00 local, or the next count-up milestone at 18:00. Color and image are copied. The invited users are pending guests.
+
+## Plan Surprise
+
+Session required. Private to the caller.
+
+### `GET /api/plans/surprise/?special_day_id=1`
+
+Set exactly one of `special_day_id`, `person_id`, or `event_id`. Otherwise 400 `Set exactly one of special_day_id, person_id or event_id`.
+
+```json
+{"person": {"id": 2, "name": "Grace", "birth_month": 5, "birth_day": 17}, "gifts": [], "moments": [], "checklist": []}
+```
+
+`gifts` mixes the friend's gift-kind wishlist items (same shape as the wishlist, with `claim` only when you are not the owner) and your own Gift rows for that contact (the gift shape, including `person`). `moments` is the friend's activity items. A contact who is not a friend on the app contributes only your Gift rows. The day, contact, or event must be yours (or an event you host or accepted). Otherwise 404.
+
+### `POST /api/checklist/`
+
+```json
+{"text": "Buy cake", "target": {"special_day_id": 1}}
+```
+
+`target` has exactly one of `special_day_id`, `person_id`, or `event_id`. `201` is `{id, text, done, special_day_id, person_id, event_id}`. `text` is required and at most 500 characters.
+
+### `PATCH /api/checklist/<id>/`
+
+`text` and `done`. Owner only. 404 `Checklist item not found`.
+
+### `DELETE /api/checklist/<id>/`
+
+`200` is the deleted row. Owner only.
+
+## Plan Together
+
+Session required. The crew is the host and accepted guests. A pending guest is 403 `Only the crew can do this`. A missing event is 404.
+
+### `GET /api/events/<id>/plan/`
+
+```json
+{"event": {}, "crew": [], "tasks": [], "votes": [], "moments": []}
+```
+
+Host and co-host also get `join_code` (null until a link is minted).
+
+### `GET /api/events/<id>/tasks/` and `POST /api/events/<id>/tasks/`
+
+Any crew member. Post body `{"title": "Cake", "assignee_id": 2}`. `assignee_id` is optional and must be the host or an accepted guest. `201` is the task: `{id, title, done, assignee, created_by}`. `assignee` is `{id, name}` or null.
+
+### `PATCH /api/tasks/<id>/` and `DELETE /api/tasks/<id>/`
+
+Any crew member can change `title`, `done`, or `assignee_id` (`null` clears it). Only the creator, host, or co-host can delete. A guest who did not create it gets 403 `Only the creator, host, or co-host can delete this`.
+
+### `GET /api/events/<id>/votes/` and `POST /api/events/<id>/votes/`
+
+Post body `{"text": "Saturday"}`. `201` is `{id, text, votes, voted_by_me}`. The list is `{"options": [...]}`. Each option adds `created_by`.
+
+### `POST /api/vote-options/<id>/vote/`
+
+One vote per user per event. Voting a different option moves the vote. Voting the current option removes it. `200` is `{"options": [...]}`.
+
+### `DELETE /api/vote-options/<id>/`
+
+Creator, host, or co-host. `200` is `{"id": 1}`.
+
+### `GET /api/events/<id>/moments/` and `POST /api/events/<id>/moments/`
+
+Post `{"title": "Toast", "note": null}` or `{"wishlist_item_id": 9}`. The wishlist item must be an activity owned by a crew member you can see (yourself or a friend). Otherwise 404 `Wishlist item not found`. `201` is `{id, title, note, done, created_by}`.
+
+### `PATCH /api/moments/<id>/` and `DELETE /api/moments/<id>/`
+
+Same edit and delete rules as tasks.
+
+### `POST /api/events/<id>/share-link/`
+
+Host or co-host. Stores a new code and replaces the old one.
+
+```json
+{"code": "a1b2c3d4"}
+```
+
+### `POST /api/events/join/`
+
+Body `{"code": "a1b2c3d4"}`. Unknown code is 404 `Event not found`. You must be friends with the host, or 403 `You can only join a friend's event`. The host gets the event back. Anyone else ends accepted (a pending invite is flipped to accepted). `200` is the full event.
 
 ## Suggestions
 
@@ -487,8 +662,7 @@ The optional `preferences` object accepts the questionnaire selections `style`,
 `kind`, `activity`, `size`, and `appeal`, plus a `memory` of up to 300
 characters and a numeric `max_price` in USD. For example,
 `{"preferences": {"style": "Sentimental", "activity": "Build it", "max_price": 25}}`.
-Batches are cached per occasion and questionnaire answers. Responses confirm
-questionnaire requests with `"questionnaire_applied": true`. A max price
+Batches are cached per occasion and questionnaire answers. Every response includes `questionnaire_applied`. It is true when this call sent `preferences` or `max_price`. A max price
 excludes ideas without a price estimate and ideas above the effective limit.
 
 The model is given the contact profile, a linked friend's wishlist item names, past gifts, dismissed titles, and the remaining per-person budget for this year. Gift idea responses set `from_wishlist` when the title matches a current wishlist item, ignoring capitalization and repeated whitespace. 404 `Contact not found` for someone else's contact.
