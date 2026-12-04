@@ -5,6 +5,7 @@ Database models for the gift app.
 import datetime
 import hashlib
 import os
+import urllib.parse
 
 import bcrypt
 from flask_sqlalchemy import SQLAlchemy
@@ -61,6 +62,10 @@ class User(db.Model):
         foreign_keys="WishlistItem.user_id",
         back_populates="owner",
         cascade="delete",
+    )
+    # AI gift and event suggestions this user asked for
+    suggestions = db.relationship(
+        "Suggestion", back_populates="owner", cascade="delete"
     )
 
     # --- Alya ---
@@ -187,6 +192,9 @@ class Person(db.Model):
     owner = db.relationship("User", foreign_keys=[user_id], back_populates="people")
     linked_user = db.relationship("User", foreign_keys=[linked_user_id])
     gifts = db.relationship("Gift", back_populates="person", cascade="delete")
+    suggestions = db.relationship(
+        "Suggestion", back_populates="person", cascade="delete"
+    )
 
     # Helpers
     def profile(self):
@@ -395,6 +403,9 @@ class Event(db.Model):
     invitations = db.relationship(
         "Invitation", back_populates="event", cascade="delete"
     )
+    suggestions = db.relationship(
+        "Suggestion", back_populates="event", cascade="delete"
+    )
 
     # Helpers
     def guests(self):
@@ -457,3 +468,75 @@ class Invitation(db.Model):
             "event": self.event.simple_serialize(),
             "status": self.status,
         }
+
+
+# ==================== AI suggestions (Ziyu) ====================
+
+SUGGESTION_TYPES = ["gift", "event"]
+SUGGESTION_STATUSES = ["new", "saved", "dismissed"]
+
+
+def shopping_links(title):
+    """
+    Search links for a gift idea, built by the backend (the LLM never writes URLs)
+    """
+    query = urllib.parse.quote_plus(title)
+    return {
+        "amazon": "https://www.amazon.com/s?k=%s" % query,
+        "target": "https://www.target.com/s?searchTerm=%s" % query,
+        "google_shopping": "https://www.google.com/search?tbm=shop&q=%s" % query,
+    }
+
+
+class Suggestion(db.Model):
+    """
+    One idea from the LLM: a gift idea for a contact (type "gift", person_id set)
+    or a theme / food / activity idea for an event (type "event", event_id set).
+    Ideas from the same LLM call share a batch_id. Deleted together with their
+    contact or event.
+    """
+
+    # 1. Table name
+    __tablename__ = "suggestion"
+
+    # 2. Columns
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)  # owner
+    person_id = db.Column(db.Integer, db.ForeignKey("person.id"), nullable=True)
+    event_id = db.Column(db.Integer, db.ForeignKey("event.id"), nullable=True)
+
+    type = db.Column(db.String, nullable=False)  # "gift" or "event"
+    title = db.Column(db.String, nullable=False)
+    price = db.Column(db.Float, nullable=True)  # estimated, USD; gifts only
+    reason = db.Column(db.String, nullable=False)
+    status = db.Column(db.String, nullable=False, default="new")
+    occasion = db.Column(db.String, nullable=True)  # e.g. "birthday"; gifts only
+    batch_id = db.Column(db.String, nullable=False)  # same for one LLM call
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
+
+    # 3. Relationships
+    owner = db.relationship("User", back_populates="suggestions")
+    person = db.relationship("Person", back_populates="suggestions")
+    event = db.relationship("Event", back_populates="suggestions")
+
+    # JSON
+
+    def serialize(self):
+        """
+        The suggestion; gift ideas also get shopping search links
+        """
+        data = {
+            "id": self.id,
+            "type": self.type,
+            "person_id": self.person_id,
+            "event_id": self.event_id,
+            "title": self.title,
+            "price": round(self.price, 2) if self.price is not None else None,
+            "reason": self.reason,
+            "status": self.status,
+            "occasion": self.occasion,
+            "created_at": self.created_at.isoformat(timespec="seconds"),
+        }
+        if self.type == "gift":
+            data["shopping_links"] = shopping_links(self.title)
+        return data

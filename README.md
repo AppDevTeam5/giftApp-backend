@@ -15,6 +15,7 @@ src/
   app.py            creates the app and registers the route files
   db.py             database models (User is written as the template; the rest are TODO)
   utils.py          shared helpers: responses, request body, get_current_user()
+  llm.py            the only Gemini-specific code: generate_json() + LLMError
   routes/
     auth.py         register, login, session refresh, logout
     profile.py      my friend card (questionnaire), other users' cards
@@ -27,6 +28,7 @@ src/
     suggestions.py  LLM gift and event ideas
 scripts/
   seed_festivals.py adds the shared festival dates
+tests/              pytest tests (the LLM is always mocked)
 ```
 
 Each file in `routes/` lists its planned routes at the top. Decide together who
@@ -58,6 +60,54 @@ Open http://localhost:8000/ and you should see `{"status": "ok"}`.
 - Errors look like `{"error": "message"}` with status 400, 401, 403, 404 or 409.
 - Every protected route starts with `user = get_current_user()` and returns 401 if it is `None`.
 - Changed a model? Delete `src/instance/giftapp.db` and restart (this deletes local test data).
+
+## AI suggestions
+
+Gift ideas for a contact and theme / food / activity ideas for an event, from
+Google Gemini (`google-genai` SDK). All Gemini code is in `src/llm.py`.
+
+Environment variables (in `.env`, never committed):
+
+| Variable | Meaning |
+| --- | --- |
+| `LLM_PROVIDER` | `gemini` |
+| `LLM_API_KEY` | Gemini API key (required for suggestions) |
+| `LLM_MODEL` | optional, default `gemini-3.5-flash-lite` |
+
+Routes (all need login; "ideas" = the saved ones plus the newest batch):
+
+| Route | Body | Notes |
+| --- | --- | --- |
+| `POST /api/people/<id>/suggestions/` | `{"occasion"?, "refresh"?}` | 3-5 gift ideas for my contact; 201 new, 200 cached |
+| `GET /api/people/<id>/suggestions/` | | my ideas for that contact |
+| `POST /api/events/<id>/suggestions/` | `{"refresh"?}` | 3-5 theme/food/activity ideas; host only |
+| `GET /api/events/<id>/suggestions/` | | host only |
+| `PATCH /api/suggestions/<id>/` | `{"status": "saved" \| "dismissed"}` | dismissed titles are never suggested again |
+| `POST /api/suggestions/<id>/to-gift/` | | gift ideas only; creates a Gift (status `idea`, Amazon search link) |
+
+Limits and rules:
+
+- Without `"refresh": true`, ideas created in the last 24 hours (for the same
+  occasion) are returned without calling Gemini (`"cached": true`).
+- At most 10 Gemini calls per user per day (429 after that). Cached answers are free.
+- The model's JSON is checked in code (1-5 ideas, title <= 120 chars, reason
+  <= 300 chars, price a number >= 0 or null, no URLs). An invalid answer is
+  retried once; timeouts (20 s), errors and a second invalid answer return
+  503 `{"error": "AI suggestions are unavailable, please try again"}`.
+- The model never writes URLs: gift ideas get `shopping_links` (Amazon, Target,
+  Google Shopping searches) built by the backend.
+- Prompts only contain data the user may see. User-written text goes in
+  escaped `<data>` blocks that the model is told to treat as data. Wishlist
+  claims, emails and other people's budgets are never sent.
+
+## Tests
+
+```
+pip install -r requirements-dev.txt
+pytest
+```
+
+Tests use a temporary database and a fake LLM, so they need no API key or network.
 
 ## Team Git workflow
 
