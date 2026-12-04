@@ -426,8 +426,7 @@ def has_recent(query):
 
 def suggestion_response(query, cached, request_key=None, wishlist_names=()):
     payload = {"suggestions": active_suggestions(query, wishlist_names), "cached": cached}
-    if request_key is not None:
-        payload["questionnaire_applied"] = True
+    payload["questionnaire_applied"] = request_key is not None
     return success_response(payload, 200 if cached else 201)
 
 

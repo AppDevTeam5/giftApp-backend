@@ -17,6 +17,7 @@ from flask import Blueprint, request
 from sqlalchemy import or_
 
 from db import SpecialDay, db
+from dayfields import apply_appearance, apply_day_links, contact_for_honoree, resolve_count
 from utils import check_strings, failure_response, get_body, get_current_user, success_response
 
 dates_bp = Blueprint("dates", __name__)
@@ -108,6 +109,7 @@ def get_upcoming():
     def add(kind, name, when, **extra):
         """Adds one item to the list if it falls inside the window"""
         if start <= when <= last_day:
+            extra.setdefault("person_id", None)
             items.append(
                 {
                     "kind": kind,
@@ -128,7 +130,7 @@ def get_upcoming():
     for special_day in visible_special_days(user):
         kind = "festival" if special_day.user_id is None else "special_day"
         add(kind, special_day.name, next_occurrence(special_day, start),
-            special_day_id=special_day.id)
+            special_day_id=special_day.id, person_id=special_day.person_id)
 
     # Events I host or said yes to
     accepted = [
@@ -137,7 +139,14 @@ def get_upcoming():
         if invitation.status == "accepted"
     ]
     for event in user.hosted_events + accepted:
-        add("event", event.title, event.starts_at.date(), event_id=event.id)
+        person = contact_for_honoree(user, event.honoree_user_id)
+        add(
+            "event",
+            event.title,
+            event.starts_at.date(),
+            event_id=event.id,
+            person_id=None if person is None else person.id,
+        )
 
     items.sort(key=lambda item: item["date"])
     response = {"upcoming": items}
@@ -176,7 +185,6 @@ def create_special_day():
     body = get_body()
     name = body.get("name")
     date_text = body.get("date")
-    recurring = body.get("recurring", True)
     string_error = check_strings(body, ["name"])
     if string_error:
         return failure_response(string_error, 400)
@@ -188,12 +196,22 @@ def create_special_day():
         date = datetime.date.fromisoformat(date_text)
     except (TypeError, ValueError):
         return failure_response("date must be YYYY-MM-DD", 400)
-    if not isinstance(recurring, bool):
-        return failure_response("recurring must be true or false", 400)
+    count_type, recurring, count_error = resolve_count(body, "yearly", True, True)
+    if count_error:
+        return failure_response(count_error, 400)
 
     # All checks passed --> create the row
-    special_day = SpecialDay(user_id=user.id, name=name, date=date, recurring=recurring)
+    special_day = SpecialDay(
+        user_id=user.id, name=name, date=date, recurring=recurring, count_type=count_type
+    )
+    appearance = apply_appearance(special_day, body)
+    if appearance:
+        return failure_response(appearance, 400)
     db.session.add(special_day)
+    link_error = apply_day_links(user, special_day, body)
+    if link_error:
+        db.session.rollback()
+        return link_error
     db.session.commit()
     return success_response(special_day.serialize(), 201)
 

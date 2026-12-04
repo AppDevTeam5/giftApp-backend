@@ -51,7 +51,9 @@ class _StdoutHandler(logging.Handler):
             self.handleError(record)
 from routes.budget import budget_bp
 from routes.dates import dates_bp
+from routes.days import days_bp
 from routes.events import events_bp
+from routes.plans import plans_bp
 from routes.friends import friends_bp
 from routes.people import people_bp
 from routes.profile import profile_bp
@@ -142,8 +144,10 @@ def create_app(config=None):
         wishlist_bp,
         people_bp,
         dates_bp,
+        days_bp,
         budget_bp,
         events_bp,
+        plans_bp,
         suggestions_bp,
     ]:
         app.register_blueprint(blueprint)

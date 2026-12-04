@@ -18,11 +18,18 @@ import datetime
 from flask import Blueprint, request
 
 from db import GIFT_STATUSES, Gift, Person, db
-from utils import check_strings, failure_response, get_body, get_current_user, success_response
+from utils import (
+    check_image_url,
+    check_strings,
+    failure_response,
+    get_body,
+    get_current_user,
+    success_response,
+)
 
 budget_bp = Blueprint("budget", __name__)
 
-EDITABLE_FIELDS = ["name", "price", "status", "url", "date"]
+EDITABLE_FIELDS = ["name", "price", "status", "url", "image_url", "date"]
 SPENT_STATUSES = ["bought", "given"]
 
 
@@ -37,6 +44,10 @@ def check_gift_fields(body):
     "not sent" if the body has no date field.
     """
     string_error = check_strings(body, ["name", "url"])
+    if "image_url" in body:
+        image_error = check_image_url(body["image_url"])
+        if image_error:
+            return image_error, None
     if string_error:
         return string_error, None
     if "name" in body and isinstance(body["name"], str) and not body["name"].strip():
@@ -179,6 +190,7 @@ def add_gift(person_id):
         price=body.get("price"),
         status=status,
         url=body.get("url"),
+        image_url=body.get("image_url"),
         date=date,
     )
     db.session.add(gift)

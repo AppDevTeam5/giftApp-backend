@@ -72,17 +72,56 @@ def get_visible_event(user, event_id):
     return event, None
 
 
-def get_my_event(user, event_id):
+def get_my_event(user, event_id, cohost=False):
     """
     Finds an event that `user` hosts.
+
+    With cohost=True, an accepted co-host is allowed too. Guests still get
+    "Only the host can do this".
     Returns (event, None) if allowed, or (None, error_response) if not.
     """
     event = Event.query.filter_by(id=event_id).first()
     if event is None:
         return None, failure_response("Event not found")
-    if event.host_id != user.id:
-        return None, failure_response("Only the host can do this", 403)
-    return event, None
+    if event.host_id == user.id:
+        return event, None
+    if cohost:
+        invitation = find_invitation(event, user)
+        if (
+            invitation is not None
+            and invitation.status == "accepted"
+            and invitation.role == "cohost"
+        ):
+            return event, None
+    return None, failure_response("Only the host can do this", 403)
+
+
+def apply_event_extras(user, event, body):
+    """
+    Sets color, image, pin, and honoree when those keys were sent.
+    Returns an error response, or None.
+    """
+    from dayfields import apply_appearance, as_int
+
+    appearance = apply_appearance(event, body)
+    if appearance:
+        return failure_response(appearance, 400)
+    if "honoree_user_id" not in body:
+        return None
+    raw = body["honoree_user_id"]
+    if raw is None:
+        event.honoree_user_id = None
+        return None
+    number, message = as_int(raw, "honoree_user_id")
+    if message:
+        return failure_response(message, 400)
+    other = User.query.filter_by(id=number).first()
+    if other is None:
+        return failure_response("User not found")
+    if other.id == user.id or not are_friends(user, other):
+        return failure_response("The honoree must be a friend", 400)
+    event.honoree_user_id = other.id
+    return None
 
 
 def get_my_invitation(user, invitation_id):
@@ -159,6 +198,9 @@ def create_event():
         location=body.get("location"),
         description=body.get("description"),
     )
+    extra = apply_event_extras(user, event, body)
+    if extra:
+        return extra
     db.session.add(event)
     db.session.commit()
     return success_response(event.serialize(), 201)
@@ -191,8 +233,8 @@ def update_event(event_id):
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Is this user the host?
-    event, error = get_my_event(user, event_id)
+    # Host or co-host. Deleting the event stays host-only.
+    event, error = get_my_event(user, event_id, cohost=True)
     if error is not None:
         return error
 
@@ -213,6 +255,10 @@ def update_event(event_id):
     for field in EDITABLE_FIELDS:
         if field in body:
             setattr(event, field, starts_at if field == "starts_at" else body[field])
+    extra = apply_event_extras(user, event, body)
+    if extra:
+        db.session.rollback()
+        return extra
     db.session.commit()
     return success_response(event.serialize())
 
@@ -252,8 +298,8 @@ def invite_to_event(event_id):
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Is this user the host?
-    event, error = get_my_event(user, event_id)
+    # Host or co-host
+    event, error = get_my_event(user, event_id, cohost=True)
     if error is not None:
         return error
 
@@ -300,8 +346,8 @@ def remove_invitation(event_id, other_id):
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Is this user the host?
-    event, error = get_my_event(user, event_id)
+    # Host or co-host
+    event, error = get_my_event(user, event_id, cohost=True)
     if error is not None:
         return error
 
@@ -314,6 +360,30 @@ def remove_invitation(event_id, other_id):
     db.session.delete(invitation)
     db.session.commit()
     return success_response(data)
+
+
+@events_bp.route("/api/events/<int:event_id>/invitations/<int:other_id>/", methods=["PATCH"])
+def set_invitation_role(event_id, other_id):
+    """
+    The host sets an accepted guest to guest or cohost.
+    """
+    user = get_current_user()
+    if user is None:
+        return failure_response("Invalid or expired session token", 401)
+    event, error = get_my_event(user, event_id)
+    if error is not None:
+        return error
+    role = get_body().get("role")
+    if role not in ("guest", "cohost"):
+        return failure_response("role must be guest or cohost", 400)
+    invitation = Invitation.query.filter_by(event_id=event.id, receiver_id=other_id).first()
+    if invitation is None:
+        return failure_response("This user is not invited")
+    if invitation.status != "accepted":
+        return failure_response("Only an accepted guest can have a role", 400)
+    invitation.role = role
+    db.session.commit()
+    return success_response(invitation.simple_serialize())
 
 
 @events_bp.route("/api/invitations/")
