@@ -160,6 +160,42 @@ def test_upcoming_day_bounds(client, register_and_login):
     assert body(negative)["error"] == "days must be a number from 0 to 366"
 
 
+def test_upcoming_can_browse_an_earlier_month(client, register_and_login, app):
+    year = datetime.date.today().year - 1
+    owner = register_and_login(name="Ada")
+    friend = register_and_login(name="Riley", birth_month=12, birth_day=9)
+    outsider = register_and_login(name="Morgan")
+    become_friends(client, owner, friend)
+    with app.app_context():
+        db.session.add(SpecialDay(name="Christmas", date=datetime.date(year, 12, 25), recurring=True))
+        db.session.commit()
+
+    for headers, name, day in [
+        (owner, "Pancake party", "06"),
+        (outsider, "Private occasion", "07"),
+    ]:
+        response = client.post(
+            "/api/special-days/", headers=headers,
+            json={"name": name, "date": f"{year}-12-{day}", "recurring": False},
+        )
+        assert_status(response, 201)
+    response = client.get(f"/api/upcoming/?start={year}-12-01&days=30", headers=owner)
+    assert_status(response, 200)
+    data = body(response)
+    assert data["start"] == f"{year}-12-01"
+    assert [(entry["kind"], entry["date"]) for entry in data["upcoming"]] == [
+        ("special_day", f"{year}-12-06"),
+        ("birthday", f"{year}-12-09"),
+        ("festival", f"{year}-12-25"),
+    ]
+
+
+@pytest.mark.parametrize("start", ["", "2026-02-30", "20261201", "9999-12-31"])
+def test_upcoming_rejects_invalid_start(client, register_and_login, start):
+    response = client.get("/api/upcoming/", query_string={"start": start}, headers=register_and_login())
+    assert_status(response, 400)
+
+
 @pytest.mark.parametrize("value", ["abc", "", "3.5"])
 def test_upcoming_rejects_invalid_days(client, register_and_login, value):
     """

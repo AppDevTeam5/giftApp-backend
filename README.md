@@ -10,6 +10,8 @@ Built with Flask, SQLAlchemy (SQLite), Gunicorn and Docker.
 
 [iPhone app](https://github.com/AppDevTeam5/frontend) · [API reference](docs/API.md) · [Deployment guide](DEPLOY.md)
 
+The [hosted demo API](https://evanescent.34-173-227-17.sslip.io/) runs on Cornell Google Cloud. The iPhone app uses it for the month calendar, gift questionnaire, and exact wishlist matches. The public health route is `GET /`.
+
 ## Project structure
 
 ```

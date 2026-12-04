@@ -546,6 +546,7 @@ class Suggestion(db.Model):
     reason = db.Column(db.Text, nullable=False)
     status = db.Column(db.String, nullable=False, default="new")
     occasion = db.Column(db.String, nullable=True)  # e.g. "birthday"; gifts only
+    request_key = db.Column(db.String(64), nullable=True)  # hash of gift preferences
     batch_id = db.Column(db.String, nullable=False)  # same for one LLM call
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
 

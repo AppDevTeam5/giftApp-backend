@@ -307,6 +307,56 @@ def test_cache_is_per_occasion(api, fake_llm):
     assert len(fake_llm.calls) == 2
 
 
+def test_questionnaire_picks_and_budget_keep_their_own_cached_batch(api, fake_llm):
+    me = api.register("me@example.com")
+    person_id = add_contact(api, me, budget=20)
+    _, original = suggest(api, me, person_id, occasion="birthday")
+    choices = {
+        "style": "Sentimental", "kind": "Something to unwrap", "activity": "Build it",
+        "size": "Fits on a shelf", "appeal": "Looks good",
+        "memory": "We used to press flowers together", "max_price": 25,
+    }
+    fake_llm.answers = [{"suggestions": [
+        {"title": "Pressed-flower frame kit", "price": 19, "reason": "Revisit a shared hobby."},
+        {"title": "Large garden", "price": 80, "reason": "Room for flowers."},
+        {"title": "Garden pass", "price": None, "reason": "See new flowers."},
+    ]}]
+
+    code, quiz = suggest(api, me, person_id, occasion="Birthday", preferences=choices)
+
+    assert code == 201 and quiz["questionnaire_applied"] is True
+    assert [item["title"] for item in quiz["suggestions"]] == ["Pressed-flower frame kit"]
+    for value in choices.values():
+        if isinstance(value, str):
+            assert value in fake_llm.last_prompt
+    assert '<data section="max_price_usd">\n20.0\n</data>' in fake_llm.last_prompt
+    assert len(fake_llm.calls) == 2
+
+    code, result = suggest(api, me, person_id, occasion="birthday")
+    assert code == 200 and result["suggestions"] == original["suggestions"]
+    code, result = suggest(api, me, person_id, occasion="birthday", preferences=choices)
+    assert code == 200 and result["suggestions"] == quiz["suggestions"]
+    assert result["questionnaire_applied"] is True
+    assert len(fake_llm.calls) == 2
+
+    changed = {**choices, "max_price": 10}
+    fake_llm.answers = [{"suggestions": [
+        {"title": "Pressed-flower bookmark", "price": 8, "reason": "A tiny souvenir."},
+    ]}]
+    code, result = suggest(api, me, person_id, occasion="birthday", preferences=changed)
+    assert code == 201 and result["suggestions"][0]["price"] == 8
+    assert len(fake_llm.calls) == 3
+
+
+def test_questionnaire_rejects_invalid_options_before_calling_model(api, fake_llm):
+    me = api.register("me@example.com")
+    person_id = add_contact(api, me)
+    for preferences in ([], {"style": "formal"}, {"memory": "x" * 301},
+                        {"max_price": True}, {"max_price": -1}, {"max_price": 15.999}):
+        assert suggest(api, me, person_id, preferences=preferences)[0] == 400
+    assert not fake_llm.calls
+
+
 def test_cache_expires_after_24_hours(api, fake_llm, app):
     me = api.register("me@example.com")
     person_id = add_contact(api, me)
@@ -501,6 +551,32 @@ def test_manual_contact_has_no_wishlist_in_prompt(api, fake_llm):
     me = api.register("me@example.com")
     suggest(api, me, add_contact(api, me))
     assert "friend_wishlist" not in fake_llm.last_prompt
+
+
+def test_wishlist_badge_marks_only_current_exact_matches(api, fake_llm):
+    me = api.register("me@example.com")
+    friend = api.register("friend@example.com", name="Fran")
+    api.make_friends(me, friend)
+    person_id = api.contact_for(me, friend)
+    code, wish = api.call("POST", "/api/wishlist/", friend, {"name": "Café   mug"})
+    assert code == 201
+    fake_llm.answers = [{"suggestions": [
+        {"title": "CAFE\u0301 mug", "price": 15, "reason": "They wished for it."},
+        {"title": "Café mug warmer", "price": 20, "reason": "Keeps a drink warm.",
+         "from_wishlist": True},
+    ]}]
+
+    code, response = suggest(api, me, person_id)
+    assert code == 201
+    assert [row["from_wishlist"] for row in response["suggestions"]] == [True, False]
+
+    assert api.call("DELETE", f"/api/wishlist/{wish['id']}/", friend)[0] == 200
+    code, response = suggest(api, me, person_id)
+    assert code == 200 and response["cached"]
+    assert [row["from_wishlist"] for row in response["suggestions"]] == [False, False]
+    _, listing = api.call("GET", f"/api/people/{person_id}/suggestions/", me)
+    assert [row["from_wishlist"] for row in listing["suggestions"]] == [False, False]
+    assert len(fake_llm.calls) == 1
 
 
 def test_user_text_is_inside_escaped_data_blocks(api, fake_llm):

@@ -346,7 +346,7 @@ Session required.
 {"upcoming": [{"kind": "birthday", "name": "Sam's birthday", "date": "2026-12-20", "days_left": 17, "person_id": 1}]}
 ```
 
-`kind` is `birthday`, `special_day`, `festival`, or `event`. Birthdays and recurring special days use month and day; February 29 is February 28 in a non-leap year. Events are ones you host or have accepted. Sorted by date, soonest first. The window is today through today plus `days`, inclusive.
+`kind` is `birthday`, `special_day`, `festival`, or `event`. Birthdays and recurring special days use month and day; February 29 is February 28 in a non-leap year. Events are ones you host or have accepted. Sorted by date, soonest first. The window is today through today plus `days`, inclusive. Supply `start=YYYY-MM-DD` to browse a different date window. The response echoes the requested `start` and `days_left` stays relative to today.
 
 ### `GET /api/special-days/`
 
@@ -483,7 +483,15 @@ Ten model calls per user per local day. A new request over that limit returns 42
 
 Gift ideas for your contact. Optional body `{"occasion": "birthday", "refresh": false}`. `occasion` must be a string. `refresh` must be a boolean.
 
-The model is given the contact profile, a linked friend's wishlist (name, price, note only, never the claim), past gifts, dismissed titles, and the remaining per-person budget for this year. 404 `Contact not found` for someone else's contact.
+The optional `preferences` object accepts the questionnaire selections `style`,
+`kind`, `activity`, `size`, and `appeal`, plus a `memory` of up to 300
+characters and a numeric `max_price` in USD. For example,
+`{"preferences": {"style": "Sentimental", "activity": "Build it", "max_price": 25}}`.
+Batches are cached per occasion and questionnaire answers. Responses confirm
+questionnaire requests with `"questionnaire_applied": true`. A max price
+excludes ideas without a price estimate and ideas above the effective limit.
+
+The model is given the contact profile, a linked friend's wishlist item names, past gifts, dismissed titles, and the remaining per-person budget for this year. Gift idea responses set `from_wishlist` when the title matches a current wishlist item, ignoring capitalization and repeated whitespace. 404 `Contact not found` for someone else's contact.
 
 ### `GET /api/people/<id>/suggestions/`
 

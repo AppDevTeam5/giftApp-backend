@@ -71,7 +71,7 @@ def visible_special_days(user):
 @dates_bp.route("/api/upcoming/")
 def get_upcoming():
     """
-    Everything coming up in the next `days` days (default 30), soonest first:
+    Dates in a `days`-day window starting today or on the supplied `start` date:
     contacts' birthdays, special days and festivals, and events I host or
     accepted an invitation to
     """
@@ -93,12 +93,21 @@ def get_upcoming():
         return failure_response("days must be a number from 0 to 366", 400)
 
     today = datetime.date.today()
-    last_day = today + datetime.timedelta(days=days)
+    start = today
+    raw_start = request.args.get("start")
+    if raw_start is not None:
+        try:
+            start = datetime.date.fromisoformat(raw_start)
+            if start.isoformat() != raw_start or start.year == datetime.MAXYEAR:
+                raise ValueError
+        except ValueError:
+            return failure_response("start must be a valid YYYY-MM-DD date", 400)
+    last_day = start + datetime.timedelta(days=days)
     items = []
 
     def add(kind, name, when, **extra):
         """Adds one item to the list if it falls inside the window"""
-        if today <= when <= last_day:
+        if start <= when <= last_day:
             items.append(
                 {
                     "kind": kind,
@@ -112,13 +121,13 @@ def get_upcoming():
     # Birthdays of my contacts (friends on the app are contacts too)
     for person in user.people:
         info = person.profile()
-        when = next_yearly(info["birth_month"], info["birth_day"], today)
+        when = next_yearly(info["birth_month"], info["birth_day"], start)
         add("birthday", "%s's birthday" % info["name"], when, person_id=person.id)
 
     # My special days and the shared festivals
     for special_day in visible_special_days(user):
         kind = "festival" if special_day.user_id is None else "special_day"
-        add(kind, special_day.name, next_occurrence(special_day, today),
+        add(kind, special_day.name, next_occurrence(special_day, start),
             special_day_id=special_day.id)
 
     # Events I host or said yes to
@@ -131,7 +140,10 @@ def get_upcoming():
         add("event", event.title, event.starts_at.date(), event_id=event.id)
 
     items.sort(key=lambda item: item["date"])
-    return success_response({"upcoming": items})
+    response = {"upcoming": items}
+    if raw_start is not None:
+        response["start"] = start.isoformat()
+    return success_response(response)
 
 
 @dates_bp.route("/api/special-days/")

@@ -2,7 +2,7 @@
 AI gift and event suggestions (Google Gemini).  Owner: Ziyu
 
 Routes (all need a logged-in user):
-  POST  /api/people/<id>/suggestions/     gift ideas for my contact {occasion?, refresh?}
+  POST  /api/people/<id>/suggestions/     gift ideas {occasion?, refresh?, preferences?}
   GET   /api/people/<id>/suggestions/     my saved + newest gift ideas for that contact
   POST  /api/events/<id>/suggestions/     theme / food / activity ideas (host only) {refresh?}
   GET   /api/events/<id>/suggestions/     saved + newest ideas for that event (host only)
@@ -18,9 +18,11 @@ The LLM never writes URLs: shopping links are built by Suggestion.serialize().
 """
 
 import datetime
+import hashlib
 import json
-import math
+import sys
 import time
+import unicodedata
 import uuid
 
 from flask import Blueprint
@@ -42,6 +44,14 @@ MAX_IDEAS = 5
 MAX_TITLE = 120
 MAX_REASON = 300
 MAX_OCCASION = 100
+MAX_MEMORY = 300
+GIFT_CHOICES = {
+    "style": ("Useful", "Sentimental", "Funny"),
+    "kind": ("Something to unwrap", "Something to do"),
+    "activity": ("Build it", "Use it", "Display it", "Make something", "Go somewhere", "Relax"),
+    "size": ("Fits in a pocket", "Fits on a shelf", "Makes a statement"),
+    "appeal": ("Tastes good", "Smells good", "Looks good"),
+}
 TOTAL_LLM_SECONDS = 25  # all attempts together; stays under gunicorn's 30 s
 MIN_ATTEMPT_SECONDS = 5  # don't start a retry with less time than this
 UNAVAILABLE = "AI suggestions are unavailable, please try again"
@@ -139,7 +149,11 @@ def friend_wishlist_names(user, person):
     if friend is None or not are_friends(user, friend):
         return []
     items = sorted(friend.wishlist_items, key=lambda item: item.created_at, reverse=True)
-    return [clip(item.name, 150) for item in items[:30]]
+    return [item.name for item in items]
+
+
+def wishlist_title_key(title):
+    return " ".join(unicodedata.normalize("NFC", title).casefold().split())
 
 
 def suggestion_titles(user, status, person=None, event=None, limit=50):
@@ -156,7 +170,7 @@ def suggestion_titles(user, status, person=None, event=None, limit=50):
     return [row.title for row in rows]
 
 
-def gift_prompt(user, person, occasion):
+def gift_prompt(user, person, occasion, wishlist_names, preferences=None, max_price=None):
     """
     The prompt for gift ideas: rules first, then the contact's data in
     <data> blocks
@@ -178,7 +192,7 @@ def gift_prompt(user, person, occasion):
     past_gifts = [clip(gift.name, 150) for gift in person.gifts][:30]
     dismissed = suggestion_titles(user, ["dismissed"], person=person)
     already = suggestion_titles(user, ["new", "saved"], person=person, limit=20)
-    wishlist = friend_wishlist_names(user, person)
+    wishlist = [clip(name, 150) for name in wishlist_names[:30]]
 
     rules = [
         "Suggest 3 to 5 gift ideas for the contact described in the data below.",
@@ -192,6 +206,16 @@ def gift_prompt(user, person, occasion):
         rules.append(
             "Each price must be at most remaining_budget_usd. If it is 0, "
             "suggest free or very cheap ideas."
+        )
+    if preferences:
+        rules.append(
+            "Use the gift preferences to narrow the suggestions. For sentimental "
+            "gifts, use the memory if provided. Never invent a shared memory."
+        )
+    if max_price is not None:
+        rules.append(
+            "Each idea must have a numeric estimated price at most max_price_usd. "
+            "For a zero limit, suggest free ideas only."
         )
     if wishlist:
         rules.append(
@@ -210,6 +234,10 @@ def gift_prompt(user, person, occasion):
         blocks.append(data_block("remaining_budget_usd", budget))
     if wishlist:
         blocks.append(data_block("friend_wishlist", wishlist))
+    if preferences:
+        blocks.append(data_block("gift_preferences", preferences))
+    if max_price is not None:
+        blocks.append(data_block("max_price_usd", max_price))
     return "\n".join(rules) + "\n\n" + "\n\n".join(blocks)
 
 
@@ -270,7 +298,7 @@ def has_link(text):
     return "http://" in lowered or "https://" in lowered or "www." in lowered
 
 
-def validate_ideas(data, kind, banned_titles):
+def validate_ideas(data, kind, banned_titles, max_price=None):
     """
     Checks the LLM's JSON in code. Returns a list of clean ideas
     ({title, price, reason}), or None if the answer is not acceptable.
@@ -301,10 +329,11 @@ def validate_ideas(data, kind, banned_titles):
             if price is not None and (
                 isinstance(price, bool)
                 or not isinstance(price, (int, float))
-                or not math.isfinite(price)
-                or price < 0
+                or not 0 <= price <= sys.float_info.max
             ):
                 return None
+            if max_price is not None and (price is None or price > max_price):
+                continue
 
         key = title.lower()
         if key in banned:
@@ -314,7 +343,7 @@ def validate_ideas(data, kind, banned_titles):
     return ideas or None
 
 
-def ask_llm(prompt, schema, kind, banned_titles):
+def ask_llm(prompt, schema, kind, banned_titles, max_price=None):
     """
     Calls the LLM and validates the answer, retrying once if it was invalid.
     All attempts share TOTAL_LLM_SECONDS. Returns the ideas, or None if the
@@ -336,7 +365,7 @@ def ask_llm(prompt, schema, kind, banned_titles):
             if not error.retryable:
                 return None
             continue
-        ideas = validate_ideas(data, kind, banned_titles)
+        ideas = validate_ideas(data, kind, banned_titles, max_price)
         if ideas is not None:
             return ideas
     return None
@@ -355,18 +384,18 @@ def target_query(user, person=None, event=None):
     return query.filter_by(event_id=event.id)
 
 
-def active_suggestions(user, person=None, event=None):
+def active_suggestions(query, wishlist_names=()):
     """
     What the app shows: every saved idea plus the "new" ideas of the newest
     batch (older unsaved batches were replaced by a refresh), newest first
     """
-    latest = target_query(user, person, event).order_by(
+    latest = query.order_by(
         Suggestion.created_at.desc(), Suggestion.id.desc()
     ).first()
     if latest is None:
         return []
     rows = (
-        target_query(user, person, event)
+        query
         .filter(
             (Suggestion.status == "saved")
             | ((Suggestion.status == "new") & (Suggestion.batch_id == latest.batch_id))
@@ -374,24 +403,39 @@ def active_suggestions(user, person=None, event=None):
         .order_by(Suggestion.created_at.desc(), Suggestion.id)
         .all()
     )
-    return [row.serialize() for row in rows]
+    wishlist_keys = {wishlist_title_key(name) for name in wishlist_names}
+    suggestions = []
+    for row in rows:
+        suggestion = row.serialize()
+        if row.type == "gift":
+            suggestion["from_wishlist"] = wishlist_title_key(row.title) in wishlist_keys
+        suggestions.append(suggestion)
+    return suggestions
 
 
-def has_recent(user, person=None, event=None, occasion=None):
+def has_recent(query):
     """
     True if the user has "new" or "saved" ideas for this contact/event from
-    the last CACHE_HOURS hours (for gifts: for the same occasion)
+    the last CACHE_HOURS hours for this request.
     """
     since = datetime.datetime.now() - datetime.timedelta(hours=CACHE_HOURS)
-    query = target_query(user, person, event).filter(
+    return query.filter(
         Suggestion.status.in_(["new", "saved"]), Suggestion.created_at >= since
-    )
-    if person is not None:
-        if occasion is None:
-            query = query.filter(Suggestion.occasion.is_(None))
-        else:
-            query = query.filter(func.lower(Suggestion.occasion) == occasion.lower())
-    return query.first() is not None
+    ).first() is not None
+
+
+def suggestion_response(query, cached, request_key=None, wishlist_names=()):
+    payload = {"suggestions": active_suggestions(query, wishlist_names), "cached": cached}
+    if request_key is not None:
+        payload["questionnaire_applied"] = True
+    return success_response(payload, 200 if cached else 201)
+
+
+def gift_request_query(user, person, occasion, request_key):
+    query = target_query(user, person=person).filter_by(request_key=request_key)
+    if occasion is None:
+        return query.filter(Suggestion.occasion.is_(None))
+    return query.filter(func.lower(Suggestion.occasion) == occasion.lower())
 
 
 def calls_today(user):
@@ -406,7 +450,8 @@ def calls_today(user):
     )
 
 
-def save_batch(user, ideas, kind, person=None, event=None, occasion=None):
+def save_batch(user, ideas, kind, person=None, event=None, occasion=None,
+               request_key=None):
     """
     Stores one LLM answer as Suggestion rows sharing a batch_id
     """
@@ -424,6 +469,7 @@ def save_batch(user, ideas, kind, person=None, event=None, occasion=None):
                 reason=idea["reason"],
                 status="new",
                 occasion=occasion,
+                request_key=request_key,
                 batch_id=batch_id,
                 created_at=now,
             )
@@ -451,8 +497,38 @@ def read_options(body, allow_occasion):
     return None, occasion or None, refresh
 
 
-def generate(user, prompt, schema, kind, banned, person=None, event=None,
-             occasion=None):
+def read_gift_preferences(raw):
+    if raw is None:
+        return {}, None
+    if not isinstance(raw, dict) or raw.keys() - (GIFT_CHOICES.keys() | {"memory", "max_price"}):
+        raise ValueError("preferences must contain only supported gift questionnaire fields")
+
+    preferences = {}
+    for key, choices in GIFT_CHOICES.items():
+        value = raw.get(key)
+        if value is not None:
+            if value not in choices:
+                raise ValueError("Invalid gift preference: %s" % key)
+            preferences[key] = value
+
+    memory = raw.get("memory")
+    if memory is not None:
+        if not isinstance(memory, str) or len(memory.strip()) > MAX_MEMORY:
+            raise ValueError("memory must be text up to %d characters" % MAX_MEMORY)
+        if memory.strip():
+            preferences["memory"] = memory.strip()
+
+    max_price = raw.get("max_price")
+    if max_price is not None:
+        if (isinstance(max_price, bool) or not isinstance(max_price, (int, float))
+                or not 0 <= max_price <= 100000 or max_price != round(max_price, 2)):
+            raise ValueError("max_price must be a USD amount from 0 to 100000, with up to two decimals")
+        max_price = float(max_price) if max_price else 0.0
+    return preferences, max_price
+
+
+def generate(user, prompt, schema, kind, banned, query, person=None, event=None,
+             occasion=None, request_key=None, max_price=None, wishlist_names=()):
     """
     Shared end of both POST routes: daily limit -> LLM -> save -> respond
     """
@@ -462,13 +538,13 @@ def generate(user, prompt, schema, kind, banned, person=None, event=None,
             % DAILY_LIMIT,
             429,
         )
-    ideas = ask_llm(prompt, schema, kind, banned)
+    ideas = ask_llm(prompt, schema, kind, banned, max_price)
     if ideas is None:
         return failure_response(UNAVAILABLE, 503)
-    save_batch(user, ideas, kind, person=person, event=event, occasion=occasion)
-    return success_response(
-        {"suggestions": active_suggestions(user, person, event), "cached": False}, 201
-    )
+    save_batch(user, ideas, kind, person=person, event=event, occasion=occasion,
+               request_key=request_key)
+    return suggestion_response(query, cached=False, request_key=request_key,
+                               wishlist_names=wishlist_names)
 
 
 def get_my_suggestion(user, suggestion_id):
@@ -495,19 +571,36 @@ def suggest_gifts(person_id):
     if person is None:
         return failure_response("Contact not found")
 
-    error, occasion, refresh = read_options(get_body(), allow_occasion=True)
+    body = get_body()
+    error, occasion, refresh = read_options(body, allow_occasion=True)
     if error:
         return failure_response(error, 400)
 
-    if not refresh and has_recent(user, person=person, occasion=occasion):
-        return success_response(
-            {"suggestions": active_suggestions(user, person=person), "cached": True}
-        )
+    try:
+        preferences, max_price = read_gift_preferences(body.get("preferences"))
+    except ValueError as error:
+        return failure_response(str(error), 400)
+
+    if max_price is not None:
+        remaining = remaining_budget(person)
+        if remaining is not None:
+            max_price = min(max_price, remaining)
+
+    request_key = None
+    if preferences or max_price is not None:
+        context = json.dumps([preferences, max_price], sort_keys=True)
+        request_key = hashlib.sha256(context.encode("utf-8")).hexdigest()
+    query = gift_request_query(user, person, occasion, request_key)
+    wishlist_names = friend_wishlist_names(user, person)
+    if not refresh and has_recent(query):
+        return suggestion_response(query, cached=True, request_key=request_key,
+                                   wishlist_names=wishlist_names)
 
     banned = suggestion_titles(user, ["dismissed"], person=person, limit=None)
-    prompt = gift_prompt(user, person, occasion)
-    return generate(user, prompt, GIFT_SCHEMA, "gift", banned, person=person,
-                    occasion=occasion)
+    prompt = gift_prompt(user, person, occasion, wishlist_names, preferences, max_price)
+    return generate(user, prompt, GIFT_SCHEMA, "gift", banned, query, person=person,
+                    occasion=occasion, request_key=request_key, max_price=max_price,
+                    wishlist_names=wishlist_names)
 
 
 @suggestions_bp.route("/api/people/<int:person_id>/suggestions/")
@@ -522,7 +615,10 @@ def get_gift_suggestions(person_id):
     person = get_my_contact(user, person_id)
     if person is None:
         return failure_response("Contact not found")
-    return success_response({"suggestions": active_suggestions(user, person=person)})
+    wishlist_names = friend_wishlist_names(user, person)
+    return success_response({
+        "suggestions": active_suggestions(target_query(user, person=person), wishlist_names)
+    })
 
 
 # ---------- routes: event ideas ----------
@@ -546,14 +642,13 @@ def suggest_event_ideas(event_id):
     if message:
         return failure_response(message, 400)
 
-    if not refresh and has_recent(user, event=event):
-        return success_response(
-            {"suggestions": active_suggestions(user, event=event), "cached": True}
-        )
+    query = target_query(user, event=event)
+    if not refresh and has_recent(query):
+        return suggestion_response(query, cached=True)
 
     banned = suggestion_titles(user, ["dismissed"], event=event, limit=None)
     prompt = event_prompt(user, event)
-    return generate(user, prompt, EVENT_SCHEMA, "event", banned, event=event)
+    return generate(user, prompt, EVENT_SCHEMA, "event", banned, query, event=event)
 
 
 @suggestions_bp.route("/api/events/<int:event_id>/suggestions/")
@@ -568,7 +663,7 @@ def get_event_suggestions(event_id):
     event, error = get_my_event(user, event_id)
     if error is not None:
         return error
-    return success_response({"suggestions": active_suggestions(user, event=event)})
+    return success_response({"suggestions": active_suggestions(target_query(user, event=event))})
 
 
 # ---------- routes: one suggestion ----------
