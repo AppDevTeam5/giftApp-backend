@@ -14,7 +14,7 @@ from flask import Blueprint
 from db import User, db
 from routes.auth import is_valid_birthday
 from routes.friends import are_friends, friend_status
-from utils import failure_response, get_body, get_current_user, success_response
+from utils import check_strings, failure_response, get_body, get_current_user, success_response
 
 profile_bp = Blueprint("profile", __name__)
 
@@ -73,7 +73,10 @@ def update_me():
         return failure_response("Invalid or expired session token", 401)
 
     body = get_body()
-    if "name" in body and not body["name"]:
+    string_error = check_strings(body, ["name", "mbti", "hobbies", "additional_info"])
+    if string_error:
+        return failure_response(string_error, 400)
+    if "name" in body and isinstance(body["name"], str) and not body["name"].strip():
         return failure_response("name cannot be empty", 400)
 
     # Check the birthday as it will be after the change

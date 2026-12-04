@@ -1,4 +1,4 @@
-# Gift App Backend
+# Evanescent Backend
 
 Backend for a social platform for gift giving and celebrations. Users fill in a
 questionnaire to create their own profile (a "friend card"), connect with friends,
@@ -8,106 +8,119 @@ and get personalized gift and event ideas from an LLM.
 
 Built with Flask, SQLAlchemy (SQLite), Gunicorn and Docker.
 
+[iPhone app](https://github.com/AppDevTeam5/frontend) · [API reference](docs/API.md) · [Deployment guide](DEPLOY.md)
+
 ## Project structure
 
 ```
 src/
-  app.py            creates the app and registers the route files
-  db.py             database models (User is written as the template; the rest are TODO)
-  utils.py          shared helpers: responses, request body, get_current_user()
-  llm.py            the only Gemini-specific code: generate_json() + LLMError
-  routes/
-    auth.py         register, login, session refresh, logout
-    profile.py      my friend card (questionnaire), other users' cards
-    friends.py      friend requests and friend list
-    wishlist.py     my wishlist, friends' wishlists
-    people.py       friends saved manually (not on the app)
-    dates.py        upcoming birthdays, festivals, special days
-    budget.py       gifts and yearly budget
-    events.py       group celebrations and guests
-    suggestions.py  LLM gift and event ideas
+  app.py            creates the app, applies migrations, logs requests
+  db.py             User, Person, Relationship, Gift, WishlistItem,
+                    SpecialDay, Event, Invitation, Suggestion, LoginAttempt
+  llm.py            Google Gemini client using google-genai
+  utils.py          JSON responses, request body, current user, email checks
+  routes/           one blueprint per file
 scripts/
-  seed_festivals.py adds the shared festival dates
-tests/              pytest tests (the LLM is always mocked)
+  seed_festivals.py shared festival dates for 2026 and 2027
+migrations/         Flask-Migrate revisions (this is how tables are created)
+docs/
+  API.md            every route
+  postman_collection.json
+DEPLOY.md           Google Cloud VM, Docker Compose, backups
 ```
 
-Each file in `routes/` lists its planned routes at the top. Decide together who
-owns each file and write your name next to "Owner"; working in separate files
-avoids merge conflicts.
+## Who owns what
 
-## Run it locally (Windows)
+Ziyu: `auth.py`, `profile.py`, `friends.py`, `people.py`, `wishlist.py`, `budget.py`.
+
+Alya: special dates, events, and invitation fixes.
+
+Ziyu: Gemini suggestion routes and model integration.
+
+## Run it locally
 
 ```
 python -m venv venv
-venv\Scripts\activate
+```
+
+Windows: `venv\Scripts\activate`, then `copy .env.example .env`.
+
+macOS or Linux: `source venv/bin/activate`, then `cp .env.example .env`.
+
+```
 pip install -r requirements.txt
-copy .env.example .env
 cd src
 python app.py
 ```
 
 Open http://localhost:8000/ and you should see `{"status": "ok"}`.
 
-## Logging in from Postman (once auth.py is written)
+Starting the app applies the database migrations. To apply them on their own,
+from the `src` folder:
 
-1. `POST /api/register/` with `{"email": "...", "password": "...", "name": "..."}`
-2. Copy `session_token` from the response.
-3. On other requests: Authorization tab -> Bearer Token -> paste it.
+```
+set FLASK_APP=app
+flask db upgrade
+```
 
-## Conventions
+On macOS or Linux, use `export FLASK_APP=app` instead of `set`. See `DEPLOY.md`
+for a Google Cloud VM.
 
-- Dates are sent and returned as `"YYYY-MM-DD"` text; date-times as `"YYYY-MM-DDTHH:MM:SS"`.
-- Errors look like `{"error": "message"}` with status 400, 401, 403, 404 or 409.
-- Every protected route starts with `user = get_current_user()` and returns 401 if it is `None`.
-- Changed a model? Delete `src/instance/giftapp.db` and restart (this deletes local test data).
+If you already have a `giftapp.db` from before these migrations, delete it.
+That file has the tables but no migration history, so `flask db upgrade`
+will refuse to recreate them. After a model change, add a migration with
+`flask db migrate` and commit the new file under `migrations/versions/`.
 
-## AI suggestions
+Copy `.env.example` to `.env` for `DATABASE_FILE`, `LLM_API_KEY`, and
+`LLM_MODEL`. Do not commit `.env`.
 
-Gift ideas for a contact and theme / food / activity ideas for an event, from
-Google Gemini (`google-genai` SDK). All Gemini code is in `src/llm.py`.
+## Gemini setup
 
-Environment variables (in `.env`, never committed):
+Set a team Gemini credential in `LLM_API_KEY` and the deployed model name in `LLM_MODEL`. Keep the credential outside Git. The automated tests simulate model responses.
 
-| Variable | Meaning |
-| --- | --- |
-| `LLM_PROVIDER` | `gemini` |
-| `LLM_API_KEY` | Gemini API key (required for suggestions) |
-| `LLM_MODEL` | optional, default `gemini-3.5-flash-lite` |
+## Run the tests
 
-Routes (all need login; "ideas" = the saved ones plus the newest batch):
-
-| Route | Body | Notes |
-| --- | --- | --- |
-| `POST /api/people/<id>/suggestions/` | `{"occasion"?, "refresh"?}` | 3-5 gift ideas for my contact; 201 new, 200 cached |
-| `GET /api/people/<id>/suggestions/` | | my ideas for that contact |
-| `POST /api/events/<id>/suggestions/` | `{"refresh"?}` | 3-5 theme/food/activity ideas; host only |
-| `GET /api/events/<id>/suggestions/` | | host only |
-| `PATCH /api/suggestions/<id>/` | `{"status": "saved" \| "dismissed"}` | dismissed titles are never suggested again |
-| `POST /api/suggestions/<id>/to-gift/` | | gift ideas only; creates a Gift (status `idea`, Amazon search link) |
-
-Limits and rules:
-
-- Without `"refresh": true`, ideas created in the last 24 hours (for the same
-  occasion) are returned without calling Gemini (`"cached": true`).
-- At most 10 Gemini calls per user per day (429 after that). Cached answers are free.
-- The model's JSON is checked in code (1-5 ideas, title <= 120 chars, reason
-  <= 300 chars, price a number >= 0 or null, no URLs). An invalid answer is
-  retried once; timeouts (20 s), errors and a second invalid answer return
-  503 `{"error": "AI suggestions are unavailable, please try again"}`.
-- The model never writes URLs: gift ideas get `shopping_links` (Amazon, Target,
-  Google Shopping searches) built by the backend.
-- Prompts only contain data the user may see. User-written text goes in
-  escaped `<data>` blocks that the model is told to treat as data. Wishlist
-  claims, emails and other people's budgets are never sent.
-
-## Tests
+From the project folder, with the virtualenv active:
 
 ```
 pip install -r requirements-dev.txt
 pytest
 ```
 
-Tests use a temporary database and a fake LLM, so they need no API key or network.
+Pytest uses an in-memory database, so it does not touch your `giftapp.db`.
+GitHub Actions runs the same tests on Python 3.12 for every push and pull request.
+
+## Shared festivals
+
+From the project folder, after the app can see the database:
+
+```
+python scripts/seed_festivals.py
+```
+
+This adds New Year, Lunar New Year, Valentine's Day, Mother's Day, Father's Day,
+Dragon Boat Festival, Mid-Autumn Festival, Halloween, Thanksgiving, and Christmas
+for 2026 and 2027. Fixed dates are one repeating row. Moving dates are one row
+per year. Running the script again does not create duplicates.
+
+## Calling the API
+
+`docs/Gift_App_API.pdf` is the contract to send to the frontend. `docs/API.md` is the same API in Markdown. `docs/postman_collection.json`
+walks the main story: register, login, profile, friend request, accept, wishlist,
+claim, contact, gift, budget, special day, event, invite, accept, suggestions.
+
+In Postman, import that file, set `base_url` if you are not on port 8000, and
+run the requests from top to bottom. The session token goes in
+Authorization → Bearer Token.
+
+## Conventions
+
+- Dates are `"YYYY-MM-DD"`. Event times are local `"YYYY-MM-DDTHH:MM:SS"` with no zone.
+- Errors look like `{"error": "message"}` with status 400, 401, 403, 404, 409, 429, or 503.
+- The response body is JSON. The `Content-Type` header is `text/html`.
+- Every protected route starts with `user = get_current_user()` and returns 401 if that is `None`.
+- Session and update tokens are returned once. The database stores only their sha256 digest.
+- Five failed logins for the same email within 15 minutes return 429.
 
 ## Team Git workflow
 
@@ -117,4 +130,4 @@ Tests use a temporary database and a fake LLM, so they need no API key or networ
 4. Push the branch and open a pull request into `main`.
 5. Your partner reviews and merges it.
 
-Never commit `.env`, `venv/` or `.db` files (they are in `.gitignore`).
+Never commit `.env`, `venv/`, or `.db` files (they are in `.gitignore`).

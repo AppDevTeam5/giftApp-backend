@@ -17,7 +17,7 @@ from flask import Blueprint, request
 from sqlalchemy import or_
 
 from db import SpecialDay, db
-from utils import failure_response, get_body, get_current_user, success_response
+from utils import check_strings, failure_response, get_body, get_current_user, success_response
 
 dates_bp = Blueprint("dates", __name__)
 
@@ -80,9 +80,16 @@ def get_upcoming():
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Read ?days=
-    days = request.args.get("days", default=30, type=int)
-    if days is None or days < 0 or days > 366:
+    # Read ?days=. Do not use type=int: a bad value would silently become the default.
+    raw_days = request.args.get("days")
+    if raw_days is None:
+        days = 30
+    else:
+        try:
+            days = int(raw_days)
+        except (TypeError, ValueError):
+            return failure_response("days must be a number from 0 to 366", 400)
+    if days < 0 or days > 366:
         return failure_response("days must be a number from 0 to 366", 400)
 
     today = datetime.date.today()
@@ -158,7 +165,10 @@ def create_special_day():
     name = body.get("name")
     date_text = body.get("date")
     recurring = body.get("recurring", True)
-    if not name or date_text is None:
+    string_error = check_strings(body, ["name"])
+    if string_error:
+        return failure_response(string_error, 400)
+    if not name or (isinstance(name, str) and not name.strip()) or date_text is None:
         return failure_response("Missing name or date", 400)
 
     # Check the date and recurring values
@@ -187,14 +197,10 @@ def delete_special_day(day_id):
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Does it exist?
-    special_day = SpecialDay.query.filter_by(id=day_id).first()
+    # Own rows only; someone else's day (or a festival) counts as not found
+    special_day = SpecialDay.query.filter_by(id=day_id, user_id=user.id).first()
     if special_day is None:
         return failure_response("Special day not found")
-
-    # Only the owner can delete it (festivals have no owner)
-    if special_day.user_id != user.id:
-        return failure_response("You can only delete your own special days", 403)
 
     data = special_day.serialize()
     db.session.delete(special_day)

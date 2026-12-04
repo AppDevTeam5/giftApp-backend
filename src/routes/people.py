@@ -14,7 +14,7 @@ from flask import Blueprint
 
 from db import Person, db
 from routes.auth import is_valid_birthday
-from utils import failure_response, get_body, get_current_user, success_response
+from utils import check_strings, failure_response, get_body, get_current_user, success_response
 
 people_bp = Blueprint("people", __name__)
 
@@ -94,7 +94,14 @@ def create_person():
     birth_day = body.get("birth_day")
     birth_year = body.get("birth_year")
 
+    string_error = check_strings(
+        body, ["name", "mbti", "hobbies", "additional_info", "relationship"]
+    )
+    if string_error:
+        return failure_response(string_error, 400)
     if not name or birth_month is None or birth_day is None:
+        return failure_response("Missing name, birth_month or birth_day", 400)
+    if isinstance(name, str) and not name.strip():
         return failure_response("Missing name, birth_month or birth_day", 400)
     if not is_valid_birthday(birth_month, birth_day, birth_year):
         return failure_response("Invalid birthday", 400)
@@ -150,6 +157,11 @@ def update_person(person_id):
         return failure_response("Contact not found")
 
     body = get_body()
+    string_error = check_strings(
+        body, ["name", "mbti", "hobbies", "additional_info", "relationship"]
+    )
+    if string_error:
+        return failure_response(string_error, 400)
     if person.linked_user_id is not None:
         locked = [field for field in PROFILE_FIELDS if field in body]
         if locked:
@@ -165,7 +177,7 @@ def update_person(person_id):
     birth_year = body.get("birth_year", person.birth_year)
     if not is_valid_birthday(birth_month, birth_day, birth_year):
         return failure_response("Invalid birthday", 400)
-    if "name" in body and not body["name"]:
+    if "name" in body and isinstance(body["name"], str) and not body["name"].strip():
         return failure_response("name cannot be empty", 400)
     budget_error = check_budget(body.get("budget"))
     if budget_error:

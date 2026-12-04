@@ -4,7 +4,7 @@ Database models for the gift app.
 
 import datetime
 import hashlib
-import os
+import secrets
 import urllib.parse
 
 import bcrypt
@@ -18,6 +18,24 @@ def date_to_str(value):
     Turns a date into "YYYY-MM-DD" text for JSON (None stays None)
     """
     return value.isoformat() if value is not None else None
+
+
+def hash_token(token):
+    """
+    The sha256 hex digest of a session or update token.
+
+    The raw token is returned to the client once. Only this digest is stored.
+    """
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def datetime_to_str(value):
+    """
+    Turns a datetime into "YYYY-MM-DDTHH:MM:SS" local time, with no zone suffix
+    """
+    if value is None:
+        return None
+    return value.strftime("%Y-%m-%dT%H:%M:%S")
 
 class User(db.Model):
     """
@@ -90,6 +108,13 @@ class User(db.Model):
         back_populates="receiver", 
         cascade="delete"
     )
+    # gift and event ideas this user asked for
+    suggestions = db.relationship(
+        "Suggestion",
+        foreign_keys="Suggestion.user_id",
+        back_populates="owner",
+        cascade="delete",
+    )
 
     def __init__(self, **kwargs):
         """
@@ -111,31 +136,41 @@ class User(db.Model):
 
     # Helper methods
 
-    def _urlsafe_base_64(self):
-        """
-        Randomly generates a token
-        """
-        return hashlib.sha1(os.urandom(64)).hexdigest()
-
     def renew_session(self):
         """
-        Creates a new session token (valid for one day) and a new update token
+        Creates a new session token (valid for one day) and a new update token.
+
+        The raw tokens stay on this object so the response can return them.
+        The columns store sha256 hex digests.
         """
-        self.session_token = self._urlsafe_base_64()
+        raw_session = secrets.token_urlsafe(32)
+        raw_update = secrets.token_urlsafe(32)
+        self.session_token = hash_token(raw_session)
         self.session_expiration = datetime.datetime.now() + datetime.timedelta(days=1)
-        self.update_token = self._urlsafe_base_64()
+        self.update_token = hash_token(raw_update)
+        self._raw_session_token = raw_session
+        self._raw_update_token = raw_update
 
     def verify_password(self, password):
+        """
+        True if `password` matches the stored bcrypt hash
+        """
         return bcrypt.checkpw(password.encode("utf8"), self.password_digest)
 
     def verify_session_token(self, session_token):
+        """
+        True if `session_token` matches the stored digest and has not expired
+        """
         return (
-            session_token == self.session_token
+            hash_token(session_token) == self.session_token
             and datetime.datetime.now() < self.session_expiration
         )
 
     def verify_update_token(self, update_token):
-        return update_token == self.update_token
+        """
+        True if `update_token` matches the stored digest
+        """
+        return hash_token(update_token) == self.update_token
 
     # JSON
 
@@ -416,7 +451,7 @@ class Event(db.Model):
         return {
             "id": self.id,
             "title": self.title,
-            "starts_at": date_to_str(self.starts_at),
+            "starts_at": datetime_to_str(self.starts_at),
         }
 
     def serialize(self):
@@ -508,7 +543,7 @@ class Suggestion(db.Model):
     type = db.Column(db.String, nullable=False)  # "gift" or "event"
     title = db.Column(db.String, nullable=False)
     price = db.Column(db.Float, nullable=True)  # estimated, USD; gifts only
-    reason = db.Column(db.String, nullable=False)
+    reason = db.Column(db.Text, nullable=False)
     status = db.Column(db.String, nullable=False, default="new")
     occasion = db.Column(db.String, nullable=True)  # e.g. "birthday"; gifts only
     batch_id = db.Column(db.String, nullable=False)  # same for one LLM call
@@ -540,3 +575,19 @@ class Suggestion(db.Model):
         if self.type == "gift":
             data["shopping_links"] = shopping_links(self.title)
         return data
+
+
+class LoginAttempt(db.Model):
+    """
+    Failed logins for one email address, shared by every gunicorn worker.
+
+    `failures` counts attempts inside a window that starts at `window_start`.
+    The email is stored already normalized, so Ada@ and ada@ share one row.
+    Unknown emails get a row too.
+    """
+
+    __tablename__ = "login_attempt"
+
+    email = db.Column(db.String, primary_key=True)
+    failures = db.Column(db.Integer, nullable=False, default=0)
+    window_start = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)

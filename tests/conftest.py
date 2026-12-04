@@ -1,33 +1,104 @@
 """
-Test setup: a temporary SQLite database, fast password hashing and a fake LLM.
-No test ever reaches the real Gemini API or needs a real API key.
+Pytest fixtures: an in-memory app, a test client, and a register-and-login helper.
 """
 
 import json
 import os
-import sys
 import tempfile
+
+# The module builds an app as soon as it is imported. Point that one at a
+# temp file so collecting tests does not create giftapp.db in the repo.
+os.environ["DATABASE_FILE"] = os.path.join(
+    tempfile.gettempdir(), "giftapp-pytest-import.db"
+)
+
+import itertools
 
 import bcrypt
 import pytest
 
-# Must happen before the app is imported: app.py reads these at import time,
-# and load_dotenv() never overrides variables that are already set.
-TEST_DIR = tempfile.mkdtemp(prefix="giftapp-tests-")
-os.environ["DATABASE_FILE"] = os.path.join(TEST_DIR, "test.db").replace("\\", "/")
+import llm
+
 os.environ["LLM_API_KEY"] = "fake-test-key"
 os.environ["LLM_MODEL"] = "fake-model"
 
-SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
-sys.path.insert(0, SRC)
+from app import create_app
+from db import db
+from helpers import DEFAULT_PASSWORD, TEST_CONFIG, assert_status, body
 
-# bcrypt with 13 rounds makes every register take ~1 s; 4 is plenty for tests
 _real_gensalt = bcrypt.gensalt
-bcrypt.gensalt = lambda rounds=12, prefix=b"2b": _real_gensalt(4, prefix)
+_user_number = itertools.count(1)
 
-import llm  # noqa: E402
-from app import app as flask_app  # noqa: E402
-from db import db  # noqa: E402
+
+@pytest.fixture(autouse=True)
+def fast_password_hashes(monkeypatch):
+    """
+    Hash passwords with fewer bcrypt rounds so the suite stays quick.
+
+    User() still asks for rounds=13. This replaces gensalt only in tests.
+    """
+
+    def gensalt(rounds=12, prefix=b"2b"):
+        """
+        Builds a bcrypt salt with 4 rounds, ignoring the requested cost
+        """
+        return _real_gensalt(rounds=4, prefix=prefix)
+
+    monkeypatch.setattr(bcrypt, "gensalt", gensalt)
+
+
+@pytest.fixture
+def app():
+    """
+    A new Flask app backed by a fresh in-memory database
+    """
+    application = create_app(TEST_CONFIG)
+    yield application
+    with application.app_context():
+        db.session.rollback()
+        db.session.remove()
+        db.engine.dispose()
+
+
+@pytest.fixture
+def client(app):
+    """
+    The Flask test client for `app`
+    """
+    return app.test_client()
+
+
+@pytest.fixture
+def register_and_login(client):
+    """
+    Returns a function that registers a user, logs in, and returns
+    Authorization headers for that session.
+    """
+
+    def _register_and_login(**overrides):
+        """
+        Registers one user and returns Bearer headers for the logged-in session
+        """
+        number = next(_user_number)
+        payload = {
+            "email": "user%s@example.com" % number,
+            "password": DEFAULT_PASSWORD,
+            "name": "User %s" % number,
+            "birth_month": 1,
+            "birth_day": 15,
+        }
+        payload.update(overrides)
+        registered = client.post("/api/register/", json=payload)
+        assert_status(registered, 201)
+        logged_in = client.post(
+            "/api/login/",
+            json={"email": payload["email"], "password": payload["password"]},
+        )
+        assert_status(logged_in, 200)
+        token = body(logged_in)["session_token"]
+        return {"Authorization": "Bearer %s" % token}
+
+    return _register_and_login
 
 
 DEFAULT_GIFTS = {
@@ -87,19 +158,6 @@ def no_network(monkeypatch):
         raise AssertionError("A test tried to call the real LLM")
 
     monkeypatch.setattr(llm, "generate_json", blocked)
-
-
-@pytest.fixture
-def app():
-    with flask_app.app_context():
-        db.drop_all()
-        db.create_all()
-    yield flask_app
-
-
-@pytest.fixture
-def client(app):
-    return app.test_client()
 
 
 # ---------- helpers used by the tests ----------

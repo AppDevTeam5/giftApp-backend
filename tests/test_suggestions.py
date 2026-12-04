@@ -154,7 +154,7 @@ def test_event_prompt_only_has_accepted_guests(api, fake_llm):
     assert "Pending Pete" not in fake_llm.last_prompt
 
 
-def test_event_guest_who_is_no_longer_a_friend_shows_name_only(api, fake_llm):
+def test_removed_friend_is_excluded_from_event_suggestions(api, fake_llm):
     fake_llm.default = DEFAULT_EVENT_IDEAS
     host = api.register("host@example.com")
     guest = api.register("guest@example.com", name="Former Friend")
@@ -166,7 +166,7 @@ def test_event_guest_who_is_no_longer_a_friend_shows_name_only(api, fake_llm):
 
     api.call("POST", "/api/events/%d/suggestions/" % event_id, host)
 
-    assert "Former Friend" in fake_llm.last_prompt
+    assert "Former Friend" not in fake_llm.last_prompt
     assert "secret hobby" not in fake_llm.last_prompt
 
 

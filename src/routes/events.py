@@ -4,7 +4,7 @@ Group celebration events and invitations.  Owner: Alya
 Routes:
   GET    /api/events/                           events I host or accepted
   POST   /api/events/                           create {title, starts_at, location, description}
-  GET    /api/events/<id>/                      one event (host and invited users only)
+  GET    /api/events/<id>/                      one event (host, and guests who have not declined)
   PATCH  /api/events/<id>/                      edit (host only)
   DELETE /api/events/<id>/                      delete (host only)
   POST   /api/events/<id>/invitations/          invite a friend {user_id} (host only)
@@ -18,16 +18,18 @@ starts_at is sent as "YYYY-MM-DDTHH:MM:SS".
 """
 
 import datetime
+import re
 
 from flask import Blueprint, request
 
 from db import INVITATION_STATUSES, Event, Invitation, User, db
 from routes.friends import are_friends
-from utils import failure_response, get_body, get_current_user, success_response
+from utils import check_strings, failure_response, get_body, get_current_user, success_response
 
 events_bp = Blueprint("events", __name__)
 
 EDITABLE_FIELDS = ["title", "starts_at", "location", "description"]
+STARTS_AT_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
 
 
 # ---------- helper functions ----------
@@ -35,11 +37,16 @@ EDITABLE_FIELDS = ["title", "starts_at", "location", "description"]
 
 def parse_starts_at(value):
     """
-    Turns "YYYY-MM-DDTHH:MM:SS" text into a datetime, or None if invalid
+    Turns "YYYY-MM-DDTHH:MM:SS" text into a naive local datetime, or None.
+
+    strptime accepts the same strings on Python 3.10 through 3.13.
+    A time-zone suffix or any other shape is rejected, not stored without it.
     """
+    if not isinstance(value, str) or not STARTS_AT_PATTERN.match(value):
+        return None
     try:
-        return datetime.datetime.fromisoformat(value)
-    except (TypeError, ValueError):
+        return datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
         return None
 
 
@@ -58,7 +65,9 @@ def get_visible_event(user, event_id):
     event = Event.query.filter_by(id=event_id).first()
     if event is None:
         return None, failure_response("Event not found")
-    if event.host_id != user.id and find_invitation(event, user) is None:
+    invitation = find_invitation(event, user)
+    # A declined guest is no longer part of the event.
+    if event.host_id != user.id and (invitation is None or invitation.status == "declined"):
         return None, failure_response("You are not part of this event", 403)
     return event, None
 
@@ -131,7 +140,10 @@ def create_event():
     # Read the body
     body = get_body()
     title = body.get("title")
-    if not title or body.get("starts_at") is None:
+    string_error = check_strings(body, ["title", "location", "description"])
+    if string_error:
+        return failure_response(string_error, 400)
+    if not title or (isinstance(title, str) and not title.strip()) or body.get("starts_at") is None:
         return failure_response("Missing title or starts_at", 400)
 
     # Check the date-time
@@ -186,7 +198,10 @@ def update_event(event_id):
 
     # Check the new values before changing anything
     body = get_body()
-    if "title" in body and not body["title"]:
+    string_error = check_strings(body, ["title", "location", "description"])
+    if string_error:
+        return failure_response(string_error, 400)
+    if "title" in body and isinstance(body["title"], str) and not body["title"].strip():
         return failure_response("title cannot be empty", 400)
     starts_at = None
     if "starts_at" in body:
@@ -342,6 +357,8 @@ def accept_invitation(invitation_id):
     invitation, error = get_my_invitation(user, invitation_id)
     if error is not None:
         return error
+    if invitation.status != "pending":
+        return failure_response("Only a pending invitation can be accepted", 409)
 
     invitation.status = "accepted"
     db.session.commit()
@@ -362,6 +379,8 @@ def decline_invitation(invitation_id):
     invitation, error = get_my_invitation(user, invitation_id)
     if error is not None:
         return error
+    if invitation.status == "declined":
+        return failure_response("Invitation is already declined", 409)
 
     invitation.status = "declined"
     db.session.commit()

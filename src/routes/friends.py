@@ -14,7 +14,7 @@ Planned routes:
 from flask import Blueprint, request
 from sqlalchemy import and_, or_
 
-from db import Person, Relationship, User, WishlistItem, db
+from db import Invitation, Person, Relationship, User, WishlistItem, db
 from utils import failure_response, get_body, get_current_user, success_response
 
 friends_bp = Blueprint("friends", __name__)
@@ -126,6 +126,22 @@ def unlink_contact(owner, friend):
     contact.hobbies = friend.hobbies
     contact.additional_info = friend.additional_info
     contact.linked_user_id = None
+
+
+def remove_invitations_between(user_a, user_b):
+    """
+    Deletes pending and accepted invitations between two users, both ways.
+    A declined invitation is left as history; that guest can no longer open the event.
+    """
+    for host, guest in ((user_a, user_b), (user_b, user_a)):
+        event_ids = [event.id for event in host.hosted_events]
+        if not event_ids:
+            continue
+        Invitation.query.filter(
+            Invitation.event_id.in_(event_ids),
+            Invitation.receiver_id == guest.id,
+            Invitation.status.in_(["pending", "accepted"]),
+        ).delete(synchronize_session=False)
 
 
 def release_claims(claimer, owner):
@@ -282,7 +298,8 @@ def remove_friend(friend_id):
     """
     Ends a friendship. Both linked contacts become manual contacts,
     keeping their gifts and budgets, and any claims either user made on the
-    other's wishlist are released.
+    other's wishlist are released. Pending and accepted invitations between
+    them are deleted.
     """
     user = get_current_user()
     if user is None:
@@ -300,6 +317,7 @@ def remove_friend(friend_id):
     unlink_contact(friend, user)
     release_claims(user, friend)
     release_claims(friend, user)
+    remove_invitations_between(user, friend)
     db.session.commit()
     return success_response({"message": "Friend removed"})
 
