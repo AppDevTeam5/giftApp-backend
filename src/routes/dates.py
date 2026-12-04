@@ -187,14 +187,10 @@ def delete_special_day(day_id):
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Does it exist?
-    special_day = SpecialDay.query.filter_by(id=day_id).first()
+    # Own rows only; someone else's day (or a festival) counts as not found
+    special_day = SpecialDay.query.filter_by(id=day_id, user_id=user.id).first()
     if special_day is None:
         return failure_response("Special day not found")
-
-    # Only the owner can delete it (festivals have no owner)
-    if special_day.user_id != user.id:
-        return failure_response("You can only delete your own special days", 403)
 
     data = special_day.serialize()
     db.session.delete(special_day)

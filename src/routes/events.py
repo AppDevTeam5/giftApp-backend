@@ -18,6 +18,7 @@ starts_at is sent as "YYYY-MM-DDTHH:MM:SS".
 """
 
 import datetime
+import re
 
 from flask import Blueprint, request
 
@@ -28,6 +29,7 @@ from utils import failure_response, get_body, get_current_user, success_response
 events_bp = Blueprint("events", __name__)
 
 EDITABLE_FIELDS = ["title", "starts_at", "location", "description"]
+STARTS_AT_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
 
 
 # ---------- helper functions ----------
@@ -37,9 +39,11 @@ def parse_starts_at(value):
     """
     Turns "YYYY-MM-DDTHH:MM:SS" text into a datetime, or None if invalid
     """
+    if not isinstance(value, str) or not STARTS_AT_PATTERN.match(value):
+        return None
     try:
-        return datetime.datetime.fromisoformat(value)
-    except (TypeError, ValueError):
+        return datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
         return None
 
 
@@ -342,6 +346,8 @@ def accept_invitation(invitation_id):
     invitation, error = get_my_invitation(user, invitation_id)
     if error is not None:
         return error
+    if invitation.status != "pending":
+        return failure_response("Only a pending invitation can be accepted", 409)
 
     invitation.status = "accepted"
     db.session.commit()
@@ -362,6 +368,8 @@ def decline_invitation(invitation_id):
     invitation, error = get_my_invitation(user, invitation_id)
     if error is not None:
         return error
+    if invitation.status == "declined":
+        return failure_response("Invitation is already declined", 409)
 
     invitation.status = "declined"
     db.session.commit()
