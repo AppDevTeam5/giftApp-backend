@@ -48,6 +48,11 @@ def on(year, month, day):
 #   15 Sep 2027 is also the State Council's 中秋节 date (same notice as above).
 # Thanksgiving (US, fourth Thursday in November): 26 Nov 2026, 25 Nov 2027
 #   https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays
+# Hanukkah begins at sundown on December 4 (2026) and December 24 (2027).
+# https://www.hebcal.com/holidays/chanukah-2026
+# https://www.hebcal.com/holidays/chanukah-2027
+# Kwanzaa begins December 26: https://nmaahc.si.edu/explore/moments/kwanzaa
+# Juneteenth is June 19: https://www.opm.gov/frequently-asked-questions/pay-and-leave-faq/pay-administration/what-are-federal-holidays
 FESTIVALS = [
     {"name": "New Year", "date": on(2026, 1, 1), "recurring": True},
     {"name": "Lunar New Year", "date": on(2026, 2, 17), "recurring": False},
@@ -64,7 +69,11 @@ FESTIVALS = [
     {"name": "Halloween", "date": on(2026, 10, 31), "recurring": True},
     {"name": "Thanksgiving", "date": on(2026, 11, 26), "recurring": False},
     {"name": "Thanksgiving", "date": on(2027, 11, 25), "recurring": False},
+    {"name": "Juneteenth", "date": on(2026, 6, 19), "recurring": True},
+    {"name": "Hanukkah begins", "date": on(2026, 12, 4), "recurring": False},
+    {"name": "Hanukkah begins", "date": on(2027, 12, 24), "recurring": False},
     {"name": "Christmas", "date": on(2026, 12, 25), "recurring": True},
+    {"name": "Kwanzaa begins", "date": on(2026, 12, 26), "recurring": True},
 ]
 
 

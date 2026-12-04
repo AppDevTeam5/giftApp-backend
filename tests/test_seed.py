@@ -20,7 +20,10 @@ EXPECTED = {
     "Mid-Autumn Festival": (["2026-09-25", "2027-09-15"], False),
     "Halloween": (["2026-10-31"], True),
     "Thanksgiving": (["2026-11-26", "2027-11-25"], False),
+    "Juneteenth": (["2026-06-19"], True),
+    "Hanukkah begins": (["2026-12-04", "2027-12-24"], False),
     "Christmas": (["2026-12-25"], True),
+    "Kwanzaa begins": (["2026-12-26"], True),
 }
 
 
