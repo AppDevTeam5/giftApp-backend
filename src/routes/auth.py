@@ -1,5 +1,5 @@
 """
-Accounts and login.  Owner: Ziyu
+Accounts and login.
 
 Routes:
   POST /api/register/   create an account; returns user + tokens

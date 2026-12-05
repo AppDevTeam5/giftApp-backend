@@ -1,7 +1,7 @@
 """
-Friends between app users. Owner: Ziyu 
+Friends between app users.
 
-Planned routes:
+Routes:
   GET    /api/users/search/?q=...             find users by name or email
   POST   /api/friends/requests/               send a request {user_id}
   GET    /api/friends/requests/               my pending requests (sent and received)
@@ -159,27 +159,22 @@ def send_friend_request():
     """
     Sends a friend request from the logged-in user to another user
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Read the body
     body = get_body()
     other_id = body.get("user_id")
     if other_id is None:
         return failure_response("Missing user_id", 400)
 
-    # Not yourself
     if other_id == user.id:
         return failure_response("You cannot add yourself as a friend", 400)
 
-    # Check whether the other user exists
     other = User.query.filter_by(id=other_id).first()
     if other is None:
         return failure_response("User not found")
 
-    # Check if there's already a row between them
     existing = find_relationship(user, other)
     if existing is not None:
         if existing.status == "accepted":
@@ -188,7 +183,6 @@ def send_friend_request():
             return failure_response("Friend request already sent", 409)
         return failure_response("This user already sent you a request. Accept it instead.", 409)
 
-    # All checks passed--> create the row
     new_relationship= Relationship(requester_id=user.id, addressee_id=other.id)
     db.session.add(new_relationship)
     db.session.commit()

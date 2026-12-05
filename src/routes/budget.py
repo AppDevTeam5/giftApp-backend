@@ -1,5 +1,5 @@
 """
-Gifts and the yearly budget.  Owner: Ziyu
+Gifts and the yearly budget.
 
 A gift belongs to one of the user's contacts (Person). Its status is
 "idea", "bought" or "given"; only bought and given gifts count as money spent,

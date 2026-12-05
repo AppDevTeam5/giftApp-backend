@@ -35,7 +35,6 @@ db.init_app(app)
 with app.app_context():
     db.create_all()
 
-# Each file in routes/ is a "blueprint": a group of related routes
 for blueprint in [
     auth_bp,
     profile_bp,

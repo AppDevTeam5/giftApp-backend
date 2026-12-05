@@ -1,5 +1,5 @@
 """
-Small wrapper around the LLM provider (Google Gemini).  Owner: Ziyu
+Small wrapper around the LLM provider (Google Gemini).
 
 Every Gemini-specific line of code lives in this file, so the provider can be
 swapped later without touching the routes. The rest of the app only uses:

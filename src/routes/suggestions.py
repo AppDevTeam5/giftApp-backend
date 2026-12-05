@@ -1,5 +1,5 @@
 """
-AI gift and event suggestions (Google Gemini).  Owner: Ziyu
+AI gift and event suggestions (Google Gemini).
 
 Routes (all need a logged-in user):
   POST  /api/people/<id>/suggestions/     gift ideas for my contact {occasion?, refresh?}

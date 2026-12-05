@@ -1,5 +1,5 @@
 """
-Profiles ("friend cards").  Owner: Ziyu
+Profiles ("friend cards").
 
 A user's friend card is filled in from the sign-up questionnaire.
 
@@ -76,7 +76,6 @@ def update_me():
     if "name" in body and not body["name"]:
         return failure_response("name cannot be empty", 400)
 
-    # Check the birthday as it will be after the change
     birth_month = body.get("birth_month", user.birth_month)
     birth_day = body.get("birth_day", user.birth_day)
     birth_year = body.get("birth_year", user.birth_year)

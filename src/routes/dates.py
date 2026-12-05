@@ -1,5 +1,5 @@
 """
-Birthday and festival reminders.  Owner: Alya
+Birthday and festival reminders.
 
 Routes:
   GET    /api/upcoming/?days=30     birthdays (friends + saved people), special days
@@ -75,12 +75,10 @@ def get_upcoming():
     contacts' birthdays, special days and festivals, and events I host or
     accepted an invitation to
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Read ?days=
     days = request.args.get("days", default=30, type=int)
     if days is None or days < 0 or days > 366:
         return failure_response("days must be a number from 0 to 366", 400)
@@ -132,7 +130,6 @@ def get_special_days():
     """
     Returns the shared festivals and the logged-in user's own special days
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
@@ -148,12 +145,10 @@ def create_special_day():
     Adds a personal date for the logged-in user.
     name and date ("YYYY-MM-DD") are required; recurring defaults to true.
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Read the body
     body = get_body()
     name = body.get("name")
     date_text = body.get("date")
@@ -161,7 +156,6 @@ def create_special_day():
     if not name or date_text is None:
         return failure_response("Missing name or date", 400)
 
-    # Check the date and recurring values
     try:
         date = datetime.date.fromisoformat(date_text)
     except (TypeError, ValueError):
@@ -169,7 +163,6 @@ def create_special_day():
     if not isinstance(recurring, bool):
         return failure_response("recurring must be true or false", 400)
 
-    # All checks passed --> create the row
     special_day = SpecialDay(user_id=user.id, name=name, date=date, recurring=recurring)
     db.session.add(special_day)
     db.session.commit()
@@ -182,17 +175,14 @@ def delete_special_day(day_id):
     Deletes one of the logged-in user's own special days.
     Shared festivals cannot be deleted here.
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Does it exist?
     special_day = SpecialDay.query.filter_by(id=day_id).first()
     if special_day is None:
         return failure_response("Special day not found")
 
-    # Only the owner can delete it (festivals have no owner)
     if special_day.user_id != user.id:
         return failure_response("You can only delete your own special days", 403)
 

@@ -1,5 +1,5 @@
 """
-Wishlists.  Owner: Ziyu
+Wishlists.
 
 Every user has a wishlist. Friends can see it and claim an item
 ("I'll get this") so nobody buys the same gift twice.

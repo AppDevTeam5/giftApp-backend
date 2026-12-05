@@ -25,17 +25,13 @@ class User(db.Model):
     filled in from the sign-up questionnaire
     """
 
-    # 1. Table name
     __tablename__ = "user"
 
-    # 2. Columns
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
 
-    # login
     email = db.Column(db.String, nullable=False, unique=True)
     password_digest = db.Column(db.String, nullable=False)
 
-    # friend card 
     name = db.Column(db.String, nullable=False)
     birth_month = db.Column(db.Integer, nullable=False)  # 1-12
     birth_day = db.Column(db.Integer, nullable=False)  # 1-31
@@ -45,13 +41,10 @@ class User(db.Model):
     additional_info = db.Column(db.Text, nullable=True)
     yearly_budget = db.Column(db.Float, nullable=False, default=0)
 
-    # session 
     session_token = db.Column(db.String, nullable=False, unique=True)
     session_expiration = db.Column(db.DateTime, nullable=False)
     update_token = db.Column(db.String, nullable=False, unique=True)
 
-    # 3. Relationships
-    # --- Ziyu ---
     # contacts this user saved (manual or linked to a friend's account)
     people = db.relationship(
         "Person", foreign_keys="Person.user_id", back_populates="owner", cascade="delete"
@@ -68,7 +61,6 @@ class User(db.Model):
         "Suggestion", back_populates="owner", cascade="delete"
     )
 
-    # --- Alya ---
     # this user's personal special days (festivals have no owner)
     special_days = db.relationship(
         "SpecialDay", 
@@ -109,7 +101,6 @@ class User(db.Model):
         )
         self.renew_session()
 
-    # Helper methods
 
     def _urlsafe_base_64(self):
         """
@@ -137,7 +128,6 @@ class User(db.Model):
     def verify_update_token(self, update_token):
         return update_token == self.update_token
 
-    # JSON
 
     def serialize(self):
         """
@@ -196,7 +186,6 @@ class Person(db.Model):
         "Suggestion", back_populates="person", cascade="delete"
     )
 
-    # Helpers
     def profile(self):
         """
         The profile fields to show. For a linked contact they come from the
@@ -255,7 +244,6 @@ class Relationship(db.Model):
         db.UniqueConstraint("requester_id", "addressee_id", name="unique_relationship"),
     )
 
-    #helpers
     def other_user(self, user):
         """Given a 'user' in this relationship, return the other side of this relationship."""
         if user.id == self.requester_id:
@@ -407,7 +395,6 @@ class Event(db.Model):
         "Suggestion", back_populates="event", cascade="delete"
     )
 
-    # Helpers
     def guests(self):
         """Users who accepted their invitation"""
         return [i.receiver for i in self.invitations if i.status == "accepted"]
@@ -470,7 +457,7 @@ class Invitation(db.Model):
         }
 
 
-# ==================== AI suggestions (Ziyu) ====================
+# AI suggestions
 
 SUGGESTION_TYPES = ["gift", "event"]
 SUGGESTION_STATUSES = ["new", "saved", "dismissed"]
@@ -496,10 +483,8 @@ class Suggestion(db.Model):
     contact or event.
     """
 
-    # 1. Table name
     __tablename__ = "suggestion"
 
-    # 2. Columns
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)  # owner
     person_id = db.Column(db.Integer, db.ForeignKey("person.id"), nullable=True)
@@ -514,12 +499,10 @@ class Suggestion(db.Model):
     batch_id = db.Column(db.String, nullable=False)  # same for one LLM call
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
 
-    # 3. Relationships
     owner = db.relationship("User", back_populates="suggestions")
     person = db.relationship("Person", back_populates="suggestions")
     event = db.relationship("Event", back_populates="suggestions")
 
-    # JSON
 
     def serialize(self):
         """

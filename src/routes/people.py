@@ -1,6 +1,6 @@
 """
 Contacts (Person): people the user saved, either by hand (friends who are
-not on the app) or automatically (linked to a friend's account).  Owner: Ziyu
+not on the app) or automatically (linked to a friend's account).
 
 Routes (all need a logged-in user, and only touch that user's own contacts):
   GET    /api/people/        my contacts
@@ -159,7 +159,6 @@ def update_person(person_id):
                 400,
             )
 
-    # Work out the birthday after the change, and check it is still valid
     birth_month = body.get("birth_month", person.birth_month)
     birth_day = body.get("birth_day", person.birth_day)
     birth_year = body.get("birth_year", person.birth_year)

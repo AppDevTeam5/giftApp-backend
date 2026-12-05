@@ -1,5 +1,5 @@
 """
-Group celebration events and invitations.  Owner: Alya
+Group celebration events and invitations.
 
 Routes:
   GET    /api/events/                           events I host or accepted
@@ -97,7 +97,6 @@ def get_events():
     """
     Returns the events the logged-in user hosts and the ones they accepted
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
@@ -123,23 +122,19 @@ def create_event():
     Creates an event hosted by the logged-in user.
     title and starts_at are required; location and description are optional.
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Read the body
     body = get_body()
     title = body.get("title")
     if not title or body.get("starts_at") is None:
         return failure_response("Missing title or starts_at", 400)
 
-    # Check the date-time
     starts_at = parse_starts_at(body.get("starts_at"))
     if starts_at is None:
         return failure_response("starts_at must be YYYY-MM-DDTHH:MM:SS", 400)
 
-    # All checks passed --> create the row
     event = Event(
         host_id=user.id,
         title=title,
@@ -157,12 +152,10 @@ def get_event(event_id):
     """
     Returns one event with its invitations (host and invited users only)
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Can this user see it?
     event, error = get_visible_event(user, event_id)
     if error is not None:
         return error
@@ -174,17 +167,14 @@ def update_event(event_id):
     """
     Edits an event. Only the fields that are sent are changed (host only).
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Is this user the host?
     event, error = get_my_event(user, event_id)
     if error is not None:
         return error
 
-    # Check the new values before changing anything
     body = get_body()
     if "title" in body and not body["title"]:
         return failure_response("title cannot be empty", 400)
@@ -194,7 +184,6 @@ def update_event(event_id):
         if starts_at is None:
             return failure_response("starts_at must be YYYY-MM-DDTHH:MM:SS", 400)
 
-    # All checks passed --> update the fields that were sent
     for field in EDITABLE_FIELDS:
         if field in body:
             setattr(event, field, starts_at if field == "starts_at" else body[field])
@@ -207,12 +196,10 @@ def delete_event(event_id):
     """
     Deletes an event and its invitations (host only)
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Is this user the host?
     event, error = get_my_event(user, event_id)
     if error is not None:
         return error
@@ -232,34 +219,28 @@ def invite_to_event(event_id):
     The host invites one of their friends to the event.
     Inviting someone who declined before sends the invitation again.
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Is this user the host?
     event, error = get_my_event(user, event_id)
     if error is not None:
         return error
 
-    # Read the body
     body = get_body()
     other_id = body.get("user_id")
     if other_id is None:
         return failure_response("Missing user_id", 400)
 
-    # Not yourself
     if other_id == user.id:
         return failure_response("You are already the host", 400)
 
-    # Check whether the other user exists and is a friend
     other = User.query.filter_by(id=other_id).first()
     if other is None:
         return failure_response("User not found")
     if not are_friends(user, other):
         return failure_response("You can only invite your friends", 403)
 
-    # Already invited?
     invitation = find_invitation(event, other)
     if invitation is not None:
         if invitation.status != "declined":
@@ -268,7 +249,6 @@ def invite_to_event(event_id):
         db.session.commit()
         return success_response(invitation.simple_serialize())
 
-    # All checks passed --> create the row
     invitation = Invitation(event_id=event.id, receiver_id=other.id)
     db.session.add(invitation)
     db.session.commit()
@@ -280,17 +260,14 @@ def remove_invitation(event_id, other_id):
     """
     The host cancels someone's invitation (removes them as a guest if they accepted)
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Is this user the host?
     event, error = get_my_event(user, event_id)
     if error is not None:
         return error
 
-    # Was this user invited?
     invitation = Invitation.query.filter_by(event_id=event.id, receiver_id=other_id).first()
     if invitation is None:
         return failure_response("This user is not invited")
@@ -307,12 +284,10 @@ def get_my_invitations():
     Returns the invitations the logged-in user received, newest event first.
     ?status=pending (or accepted / declined) filters them.
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Read ?status=
     status = request.args.get("status")
     if status is not None and status not in INVITATION_STATUSES:
         return failure_response("status must be pending, accepted or declined", 400)
@@ -333,12 +308,10 @@ def accept_invitation(invitation_id):
     """
     Accepts an invitation: the user becomes a guest of the event
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Is it this user's invitation?
     invitation, error = get_my_invitation(user, invitation_id)
     if error is not None:
         return error
@@ -353,12 +326,10 @@ def decline_invitation(invitation_id):
     """
     Declines an invitation. Also used to leave an event after accepting.
     """
-    # Logged in?
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
 
-    # Is it this user's invitation?
     invitation, error = get_my_invitation(user, invitation_id)
     if error is not None:
         return error
