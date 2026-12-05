@@ -14,7 +14,11 @@
     {"key": "wishlist_id", "value": ""},
     {"key": "person_id", "value": ""},
     {"key": "event_id", "value": ""},
-    {"key": "invitation_id", "value": ""}
+    {"key": "invitation_id", "value": ""},
+    {"key": "day_id", "value": ""},
+    {"key": "plan_event_id", "value": ""},
+    {"key": "task_id", "value": ""},
+    {"key": "option_id", "value": ""}
   ],
   "item": [
     {
@@ -478,6 +482,265 @@
           "raw": "{\n  \"refresh\": false\n}"
         },
         "url": "{{base_url}}/api/events/{{event_id}}/suggestions/"
+      }
+    },
+    {
+      "name": "Ada adds a count-up day for Grace",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('count-up day created', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('day_id', data.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Grace and Ada\",\n  \"date\": \"2024-03-23\",\n  \"count_type\": \"countup\",\n  \"person_id\": {{person_id}}\n}"
+        },
+        "url": "{{base_url}}/api/special-days/"
+      }
+    },
+    {
+      "name": "Ada plans the day with Grace",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('plan created', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('plan_event_id', data.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"user_ids\": [{{grace_id}}]\n}"
+        },
+        "url": "{{base_url}}/api/special-days/{{day_id}}/plan-together/"
+      }
+    },
+    {
+      "name": "Grace finds the plan invite",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "var pending = data.invitations.filter(function (row) { return row.status === 'pending'; });",
+              "pm.test('one pending invite', function () { pm.expect(pending.length).to.eql(1); });",
+              "pm.collectionVariables.set('invitation_id', pending[0].id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{grace_token}}"}
+        ],
+        "url": "{{base_url}}/api/invitations/?status=pending"
+      }
+    },
+    {
+      "name": "Grace accepts the plan",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('plan accepted', function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(data.status).to.eql('accepted');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{grace_token}}"}
+        ],
+        "url": "{{base_url}}/api/invitations/{{invitation_id}}/accept/"
+      }
+    },
+    {
+      "name": "Ada adds a task",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('task added', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('task_id', data.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Buy cake\",\n  \"assignee_id\": {{grace_id}}\n}"
+        },
+        "url": "{{base_url}}/api/events/{{plan_event_id}}/tasks/"
+      }
+    },
+    {
+      "name": "Ada adds a vote and picks it",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('option added', function () { pm.response.to.have.status(201); });",
+              "pm.collectionVariables.set('option_id', data.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"text\": \"Saturday\"\n}"
+        },
+        "url": "{{base_url}}/api/events/{{plan_event_id}}/votes/"
+      }
+    },
+    {
+      "name": "Ada votes",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('voted', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "url": "{{base_url}}/api/vote-options/{{option_id}}/vote/"
+      }
+    },
+    {
+      "name": "Grace adds a moment",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('moment added', function () { pm.response.to.have.status(201); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "Authorization", "value": "Bearer {{grace_token}}"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Toast\"\n}"
+        },
+        "url": "{{base_url}}/api/events/{{plan_event_id}}/moments/"
+      }
+    },
+    {
+      "name": "Ada's home feed",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('feed returned', function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(data.days.length).to.be.above(0);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "url": "{{base_url}}/api/days/"
+      }
+    },
+    {
+      "name": "The shared plan",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "var data = JSON.parse(pm.response.text());",
+              "pm.test('plan returned', function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(data.tasks.length).to.eql(1);",
+              "  pm.expect(data.moments.length).to.eql(1);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{ada_token}}"}
+        ],
+        "url": "{{base_url}}/api/events/{{plan_event_id}}/plan/"
       }
     }
   ]

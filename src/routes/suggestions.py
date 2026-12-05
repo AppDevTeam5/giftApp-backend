@@ -27,6 +27,7 @@ import uuid
 
 from flask import Blueprint
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 import llm
 from db import SUGGESTION_STATUSES, Gift, Suggestion, db, shopping_links
@@ -426,8 +427,7 @@ def has_recent(query):
 
 def suggestion_response(query, cached, request_key=None, wishlist_names=()):
     payload = {"suggestions": active_suggestions(query, wishlist_names), "cached": cached}
-    if request_key is not None:
-        payload["questionnaire_applied"] = True
+    payload["questionnaire_applied"] = request_key is not None
     return success_response(payload, 200 if cached else 201)
 
 
@@ -708,7 +708,11 @@ def suggestion_to_gift(suggestion_id):
     if suggestion.type != "gift" or suggestion.person is None:
         return failure_response("Only gift suggestions can become gifts", 400)
 
+    if suggestion.planned_gift is not None:
+        return success_response(suggestion.planned_gift.serialize())
+
     gift = Gift(
+        source_suggestion_id=suggestion.id,
         person_id=suggestion.person_id,
         name=suggestion.title,
         price=suggestion.price,
@@ -716,5 +720,12 @@ def suggestion_to_gift(suggestion_id):
         url=shopping_links(suggestion.title)["amazon"],
     )
     db.session.add(gift)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        existing = Gift.query.filter_by(source_suggestion_id=suggestion_id).first()
+        if existing is None:
+            raise
+        return success_response(existing.serialize())
     return success_response(gift.serialize(), 201)

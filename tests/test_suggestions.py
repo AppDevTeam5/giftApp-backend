@@ -631,6 +631,11 @@ def test_to_gift_creates_gift_with_amazon_link(api, fake_llm, app):
     assert gift["status"] == "idea"
     assert gift["url"] == "https://www.amazon.com/s?k=Matcha+Starter+Kit"
     assert gift["person"]["id"] == person_id
+    repeat_code, existing = api.call("POST", "/api/suggestions/%d/to-gift/" % idea["id"], me)
+    assert repeat_code == 200
+    assert existing["id"] == gift["id"]
+    _, ideas = api.call("GET", "/api/people/%d/suggestions/" % person_id, me)
+    assert ideas["suggestions"][0]["planned_gift_id"] == gift["id"]
     with app.app_context():
         assert Gift.query.filter_by(person_id=person_id).count() == 1
     _, person = api.call("GET", "/api/people/%d/" % person_id, me)

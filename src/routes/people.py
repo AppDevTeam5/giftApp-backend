@@ -14,6 +14,7 @@ from flask import Blueprint
 
 from db import Person, db
 from routes.auth import is_valid_birthday
+from dayfields import apply_appearance
 from utils import check_strings, failure_response, get_body, get_current_user, success_response
 
 people_bp = Blueprint("people", __name__)
@@ -121,6 +122,9 @@ def create_person():
         budget=body.get("budget"),
         relationship=body.get("relationship"),
     )
+    appearance = apply_appearance(person, body)
+    if appearance:
+        return failure_response(appearance, 400)
     db.session.add(person)
     db.session.commit()
     return success_response(person.serialize(), 201)
@@ -186,6 +190,10 @@ def update_person(person_id):
     for field in PROFILE_FIELDS + PERSONAL_FIELDS:
         if field in body:
             setattr(person, field, body[field])
+    appearance = apply_appearance(person, body)
+    if appearance:
+        db.session.rollback()
+        return failure_response(appearance, 400)
     db.session.commit()
     return success_response(person.serialize())
 

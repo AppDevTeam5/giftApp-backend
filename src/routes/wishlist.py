@@ -15,11 +15,18 @@ Routes (all need a logged-in user):
   DELETE /api/wishlist/<id>/claim/    take back my claim
 """
 
-from flask import Blueprint
+from flask import Blueprint, request
 
 from db import User, WishlistItem, db
 from routes.friends import are_friends
-from utils import check_strings, failure_response, get_body, get_current_user, success_response
+from utils import (
+    check_image_url,
+    check_strings,
+    failure_response,
+    get_body,
+    get_current_user,
+    success_response,
+)
 
 wishlist_bp = Blueprint("wishlist", __name__)
 
@@ -69,12 +76,51 @@ def get_friends_item(user, item_id):
     return item, None
 
 
-def items_for(owner, viewer):
+def items_for(owner, viewer, kind=None):
     """
-    `owner`'s wishlist as `viewer` may see it, newest first
+    `owner`'s wishlist as `viewer` may see it, newest first.
+    kind is "gift", "activity", or None for both.
     """
     items = sorted(owner.wishlist_items, key=lambda item: item.created_at, reverse=True)
+    if kind is not None:
+        items = [item for item in items if (item.kind or "gift") == kind]
     return [item.serialize_for(viewer) for item in items]
+
+
+def kind_filter():
+    """
+    The ?kind= query, or an error response when it is not gift or activity
+    """
+    kind = request.args.get("kind")
+    if kind is None:
+        return None, None
+    if kind not in ("gift", "activity"):
+        return None, failure_response("kind must be gift or activity", 400)
+    return kind, None
+
+
+def apply_wishlist_fields(item, body):
+    """
+    Sets kind, image_url, and done. Returns an error message, or None.
+    """
+    if "kind" in body:
+        if body["kind"] not in ("gift", "activity"):
+            return "kind must be gift or activity"
+        item.kind = body["kind"]
+        if body["kind"] == "gift":
+            item.done = False
+    if "image_url" in body:
+        image_error = check_image_url(body["image_url"])
+        if image_error:
+            return image_error
+        item.image_url = body["image_url"]
+    if "done" in body:
+        if not isinstance(body["done"], bool):
+            return "done must be true or false"
+        if body["done"] and (item.kind or "gift") != "activity":
+            return "done is only for activities"
+        item.done = body["done"]
+    return None
 
 
 # ----- my own wishlist ----------
@@ -88,7 +134,10 @@ def get_my_wishlist():
     user = get_current_user()
     if user is None:
         return failure_response("Invalid or expired session token", 401)
-    return success_response({"items": items_for(user, user)})
+    kind, error = kind_filter()
+    if error:
+        return error
+    return success_response({"items": items_for(user, user, kind)})
 
 
 @wishlist_bp.route("/api/wishlist/", methods=["POST"])
@@ -116,7 +165,11 @@ def add_wishlist_item():
         url=body.get("url"),
         price=body.get("price"),
         note=body.get("note"),
+        kind="gift",
     )
+    extra = apply_wishlist_fields(item, body)
+    if extra:
+        return failure_response(extra, 400)
     db.session.add(item)
     db.session.commit()
     return success_response(item.serialize_for(user), 201)
@@ -148,6 +201,10 @@ def update_wishlist_item(item_id):
     for field in EDITABLE_FIELDS:
         if field in body:
             setattr(item, field, body[field])
+    extra = apply_wishlist_fields(item, body)
+    if extra:
+        db.session.rollback()
+        return failure_response(extra, 400)
     db.session.commit()
     return success_response(item.serialize_for(user))
 
@@ -188,8 +245,11 @@ def get_users_wishlist(owner_id):
         return failure_response("User not found")
     if owner.id != user.id and not are_friends(user, owner):
         return failure_response("You can only see your friends' wishlists", 403)
+    kind, error = kind_filter()
+    if error:
+        return error
 
-    return success_response({"owner": owner.simple_serialize(), "items": items_for(owner, user)})
+    return success_response({"owner": owner.simple_serialize(), "items": items_for(owner, user, kind)})
 
 
 @wishlist_bp.route("/api/wishlist/<int:item_id>/claim/", methods=["POST"])
@@ -206,6 +266,8 @@ def claim_item(item_id):
     item, error = get_friends_item(user, item_id)
     if error:
         return error
+    if (item.kind or "gift") == "activity":
+        return failure_response("Activities cannot be claimed", 400)
     if item.claimed_by_id == user.id:
         return failure_response("You already claimed this item", 409)
 

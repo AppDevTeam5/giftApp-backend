@@ -37,6 +37,27 @@ def datetime_to_str(value):
         return None
     return value.strftime("%Y-%m-%dT%H:%M:%S")
 
+
+# The six event-color swatches. The first is the default for a new day.
+COLORS = ["#F28B82", "#FBBC04", "#81C995", "#78D9EC", "#A7C0F2", "#C5B4E3"]
+COUNT_TYPES = ["countdown", "countup", "yearly"]
+WISHLIST_KINDS = ["gift", "activity"]
+INVITATION_ROLES = ["guest", "cohost"]
+
+
+def url_source(url):
+    """
+    The site label for a wishlist link: the host, without a leading www.
+    """
+    if not url or not isinstance(url, str):
+        return None
+    host = urllib.parse.urlparse(url).hostname
+    if not host:
+        return None
+    if host.lower().startswith("www."):
+        return host[4:]
+    return host
+
 class User(db.Model):
     """
     An account plus the user's own profile ("friend card"),
@@ -223,6 +244,10 @@ class Person(db.Model):
 
     budget = db.Column(db.Float, nullable=True)
     relationship = db.Column(db.String, nullable=True)  # "friend", "family"...
+    # Card appearance on the home feed. Null color means "use the birthday default".
+    color = db.Column(db.String, nullable=True)
+    image_url = db.Column(db.String, nullable=True)
+    pinned = db.Column(db.Boolean, nullable=False, default=False)
 
     owner = db.relationship("User", foreign_keys=[user_id], back_populates="people")
     linked_user = db.relationship("User", foreign_keys=[linked_user_id])
@@ -255,6 +280,9 @@ class Person(db.Model):
             **self.profile(),
             "budget": round(self.budget, 2) if self.budget is not None else None,
             "relationship": self.relationship,
+            "color": self.color,
+            "image_url": self.image_url,
+            "pinned": bool(self.pinned),
             "gifts": [gift.simple_serialize() for gift in self.gifts],
         }
 
@@ -327,10 +355,18 @@ class Gift(db.Model):
     price = db.Column(db.Float, nullable=True)
     status = db.Column(db.String, nullable=False, default="idea")
     url = db.Column(db.String, nullable=True)
+    image_url = db.Column(db.String, nullable=True)
+    source_suggestion_id = db.Column(
+        db.Integer,
+        db.ForeignKey("suggestion.id", name="fk_gift_source_suggestion", ondelete="SET NULL"),
+        nullable=True,
+    )
+    __table_args__ = (db.UniqueConstraint("source_suggestion_id", name="uq_gift_source_suggestion"),)
     date = db.Column(db.Date, nullable=True)  # when it was bought or given
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
 
     person = db.relationship("Person", back_populates="gifts")
+    source_suggestion = db.relationship("Suggestion", back_populates="planned_gift")
 
     def simple_serialize(self):
         return {
@@ -339,6 +375,7 @@ class Gift(db.Model):
             "price": round(self.price, 2) if self.price is not None else None,
             "status": self.status,
             "url": self.url,
+            "image_url": self.image_url,
             "date": date_to_str(self.date),
         }
 
@@ -362,6 +399,9 @@ class WishlistItem(db.Model):
     url = db.Column(db.String, nullable=True)
     price = db.Column(db.Float, nullable=True)
     note = db.Column(db.String, nullable=True)
+    kind = db.Column(db.String, nullable=False, default="gift")  # gift or activity
+    image_url = db.Column(db.String, nullable=True)
+    done = db.Column(db.Boolean, nullable=False, default=False)  # activities
     claimed_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
 
@@ -381,6 +421,10 @@ class WishlistItem(db.Model):
             "url": self.url,
             "price": round(self.price, 2) if self.price is not None else None,
             "note": self.note,
+            "kind": self.kind or "gift",
+            "image_url": self.image_url,
+            "done": bool(self.done) if (self.kind or "gift") == "activity" else False,
+            "source": url_source(self.url),
         }
         if viewer.id != self.user_id:
             if self.claimed_by_id is None:
@@ -405,16 +449,47 @@ class SpecialDay(db.Model):
     name = db.Column(db.String, nullable=False)
     date = db.Column(db.Date, nullable=False)
     recurring = db.Column(db.Boolean, nullable=False, default=True)  # repeats every year
+    # Null until a route sets it. JSON then derives yearly from recurring.
+    count_type = db.Column(db.String, nullable=True)
+    color = db.Column(db.String, nullable=True)
+    image_url = db.Column(db.String, nullable=True)
+    reminder_days_before = db.Column(db.Integer, nullable=True)
+    pinned = db.Column(db.Boolean, nullable=False, default=False)
+    person_id = db.Column(db.Integer, db.ForeignKey("person.id"), nullable=True)
+    event_id = db.Column(
+        db.Integer, db.ForeignKey("event.id", ondelete="SET NULL"), nullable=True
+    )
 
     owner = db.relationship("User", back_populates="special_days")
+    person = db.relationship("Person", foreign_keys=[person_id])
+    event = db.relationship("Event", foreign_keys=[event_id])
+    milestones = db.relationship(
+        "Milestone", back_populates="special_day", cascade="delete"
+    )
+
+    def resolved_count_type(self):
+        """
+        yearly when the row repeats, otherwise the stored count type or countdown
+        """
+        if self.count_type in COUNT_TYPES:
+            return self.count_type
+        return "yearly" if self.recurring else "countdown"
 
     def serialize(self):
+        count_type = self.resolved_count_type()
         return {
             "id": self.id,
             "name": self.name,
             "date": date_to_str(self.date),
-            "recurring": self.recurring,
+            "recurring": count_type == "yearly",
             "shared": self.user_id is None,
+            "count_type": count_type,
+            "color": self.color or COLORS[0],
+            "image_url": self.image_url,
+            "reminder_days_before": self.reminder_days_before,
+            "pinned": bool(self.pinned),
+            "person_id": self.person_id,
+            "event_id": self.event_id,
         }
 
 
@@ -432,12 +507,25 @@ class Event(db.Model):
     starts_at = db.Column(db.DateTime, nullable=False)
     location = db.Column(db.String, nullable=True)
     description = db.Column(db.Text, nullable=True)
+    color = db.Column(db.String, nullable=True)
+    image_url = db.Column(db.String, nullable=True)
+    pinned = db.Column(db.Boolean, nullable=False, default=False)
+    honoree_user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    join_code = db.Column(db.String, nullable=True, unique=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
 
-    host = db.relationship("User", back_populates="hosted_events")
+    host = db.relationship(
+        "User", foreign_keys=[host_id], back_populates="hosted_events"
+    )
+    honoree = db.relationship("User", foreign_keys=[honoree_user_id])
     invitations = db.relationship(
         "Invitation", back_populates="event", cascade="delete"
     )
+    tasks = db.relationship("EventTask", back_populates="event", cascade="delete")
+    vote_options = db.relationship(
+        "VoteOption", back_populates="event", cascade="delete"
+    )
+    moments = db.relationship("EventMoment", back_populates="event", cascade="delete")
     suggestions = db.relationship(
         "Suggestion", back_populates="event", cascade="delete"
     )
@@ -454,12 +542,39 @@ class Event(db.Model):
             "starts_at": datetime_to_str(self.starts_at),
         }
 
+    def crew(self):
+        """
+        The host plus every guest who accepted, with their role
+        """
+        people = [{
+            "id": self.host.id,
+            "name": self.host.name,
+            "role": "host",
+        }]
+        for invitation in self.invitations:
+            if invitation.status != "accepted":
+                continue
+            people.append({
+                "id": invitation.receiver.id,
+                "name": invitation.receiver.name,
+                "role": invitation.role or "guest",
+            })
+        return people
+
     def serialize(self):
         data = self.simple_serialize()
         data["location"] = self.location
         data["description"] = self.description
         data["host"] = self.host.simple_serialize()
         data["invitations"] = [i.simple_serialize() for i in self.invitations]
+        data["color"] = self.color or COLORS[2]
+        data["image_url"] = self.image_url
+        data["pinned"] = bool(self.pinned)
+        if self.honoree is None:
+            data["honoree"] = None
+        else:
+            data["honoree"] = self.honoree.simple_serialize()
+        data["crew"] = self.crew()
         return data
 
 
@@ -479,6 +594,7 @@ class Invitation(db.Model):
     event_id = db.Column(db.Integer, db.ForeignKey("event.id"), nullable=False)
     receiver_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
     status = db.Column(db.String, nullable=False, default="pending")
+    role = db.Column(db.String, nullable=False, default="guest")
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
 
     event = db.relationship("Event", back_populates="invitations")
@@ -494,6 +610,7 @@ class Invitation(db.Model):
             "id": self.id,
             "receiver": self.receiver.simple_serialize(),
             "status": self.status,
+            "role": self.role or "guest",
         }
 
     def serialize(self):
@@ -502,6 +619,148 @@ class Invitation(db.Model):
             "id": self.id,
             "event": self.event.simple_serialize(),
             "status": self.status,
+        }
+
+
+class Milestone(db.Model):
+    """
+    A custom milestone, or the done flag on a default one, for a count-up day
+    """
+
+    __tablename__ = "milestone"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    special_day_id = db.Column(db.Integer, db.ForeignKey("special_day.id"), nullable=False)
+    day_number = db.Column(db.Integer, nullable=False)
+    done = db.Column(db.Boolean, nullable=False, default=False)
+    custom = db.Column(db.Boolean, nullable=False, default=True)
+
+    special_day = db.relationship("SpecialDay", back_populates="milestones")
+
+    __table_args__ = (
+        db.UniqueConstraint("special_day_id", "day_number", name="unique_milestone"),
+    )
+
+
+class ChecklistItem(db.Model):
+    """
+    A private to-do for one plan. Exactly one of the three targets is set.
+    """
+
+    __tablename__ = "checklist_item"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    special_day_id = db.Column(
+        db.Integer, db.ForeignKey("special_day.id", ondelete="SET NULL"), nullable=True
+    )
+    person_id = db.Column(
+        db.Integer, db.ForeignKey("person.id", ondelete="SET NULL"), nullable=True
+    )
+    event_id = db.Column(
+        db.Integer, db.ForeignKey("event.id", ondelete="SET NULL"), nullable=True
+    )
+    text = db.Column(db.String, nullable=False)
+    done = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
+
+    def serialize(self):
+        return {
+            "id": self.id,
+            "text": self.text,
+            "done": bool(self.done),
+            "special_day_id": self.special_day_id,
+            "person_id": self.person_id,
+            "event_id": self.event_id,
+        }
+
+
+class EventTask(db.Model):
+    """
+    A shared to-do on an event. The assignee is the host or an accepted guest.
+    """
+
+    __tablename__ = "event_task"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    event_id = db.Column(db.Integer, db.ForeignKey("event.id"), nullable=False)
+    title = db.Column(db.String, nullable=False)
+    assignee_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    done = db.Column(db.Boolean, nullable=False, default=False)
+    created_by = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
+
+    event = db.relationship("Event", back_populates="tasks")
+    assignee = db.relationship("User", foreign_keys=[assignee_id])
+
+    def serialize(self):
+        return {
+            "id": self.id,
+            "title": self.title,
+            "done": bool(self.done),
+            "assignee": None if self.assignee is None else self.assignee.simple_serialize(),
+            "created_by": self.created_by,
+        }
+
+
+class VoteOption(db.Model):
+    """
+    One choice in an event poll. Each user has at most one vote on the event.
+    """
+
+    __tablename__ = "vote_option"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    event_id = db.Column(db.Integer, db.ForeignKey("event.id"), nullable=False)
+    text = db.Column(db.String, nullable=False)
+    created_by = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+
+    event = db.relationship("Event", back_populates="vote_options")
+    votes = db.relationship("Vote", back_populates="option", cascade="delete")
+
+
+class Vote(db.Model):
+    """
+    One user's vote for one option
+    """
+
+    __tablename__ = "vote"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    option_id = db.Column(db.Integer, db.ForeignKey("vote_option.id"), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+
+    option = db.relationship("VoteOption", back_populates="votes")
+
+    __table_args__ = (
+        db.UniqueConstraint("option_id", "user_id", name="unique_vote"),
+    )
+
+
+class EventMoment(db.Model):
+    """
+    A shared activity wish on an event
+    """
+
+    __tablename__ = "event_moment"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    event_id = db.Column(db.Integer, db.ForeignKey("event.id"), nullable=False)
+    title = db.Column(db.String, nullable=False)
+    note = db.Column(db.String, nullable=True)
+    done = db.Column(db.Boolean, nullable=False, default=False)
+    created_by = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
+
+    event = db.relationship("Event", back_populates="moments")
+
+    def serialize(self):
+        return {
+            "id": self.id,
+            "title": self.title,
+            "note": self.note,
+            "done": bool(self.done),
+            "created_by": self.created_by,
         }
 
 
@@ -554,6 +813,7 @@ class Suggestion(db.Model):
     owner = db.relationship("User", back_populates="suggestions")
     person = db.relationship("Person", back_populates="suggestions")
     event = db.relationship("Event", back_populates="suggestions")
+    planned_gift = db.relationship("Gift", back_populates="source_suggestion", uselist=False)
 
     # JSON
 
@@ -575,6 +835,7 @@ class Suggestion(db.Model):
         }
         if self.type == "gift":
             data["shopping_links"] = shopping_links(self.title)
+            data["planned_gift_id"] = self.planned_gift.id if self.planned_gift else None
         return data
 
 

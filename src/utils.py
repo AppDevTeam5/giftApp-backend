@@ -4,6 +4,7 @@ Shared helpers used by every route file.
 
 import json
 import re
+import urllib.parse
 
 from flask import request
 
@@ -50,6 +51,27 @@ def normalize_email(value):
     if EMAIL_PATTERN.fullmatch(email) is None:
         return None, "email must look like an email address"
     return email, None
+
+
+IMAGE_PATTERN = re.compile(r"^asset:[A-Za-z0-9_-]{1,64}$")
+
+
+def check_image_url(value):
+    """
+    An https URL, an asset: name, or null. Returns an error message otherwise.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return "image_url must be a string"
+    if len(value) > 500:
+        return "image_url must be at most 500 characters"
+    if IMAGE_PATTERN.fullmatch(value):
+        return None
+    parsed = urllib.parse.urlparse(value)
+    if parsed.scheme == "https" and parsed.hostname:
+        return None
+    return "image_url must be an https URL or an asset: name"
 
 
 def get_body():
