@@ -356,10 +356,17 @@ class Gift(db.Model):
     status = db.Column(db.String, nullable=False, default="idea")
     url = db.Column(db.String, nullable=True)
     image_url = db.Column(db.String, nullable=True)
+    source_suggestion_id = db.Column(
+        db.Integer,
+        db.ForeignKey("suggestion.id", name="fk_gift_source_suggestion", ondelete="SET NULL"),
+        nullable=True,
+    )
+    __table_args__ = (db.UniqueConstraint("source_suggestion_id", name="uq_gift_source_suggestion"),)
     date = db.Column(db.Date, nullable=True)  # when it was bought or given
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.datetime.now)
 
     person = db.relationship("Person", back_populates="gifts")
+    source_suggestion = db.relationship("Suggestion", back_populates="planned_gift")
 
     def simple_serialize(self):
         return {
@@ -806,6 +813,7 @@ class Suggestion(db.Model):
     owner = db.relationship("User", back_populates="suggestions")
     person = db.relationship("Person", back_populates="suggestions")
     event = db.relationship("Event", back_populates="suggestions")
+    planned_gift = db.relationship("Gift", back_populates="source_suggestion", uselist=False)
 
     # JSON
 
@@ -827,6 +835,7 @@ class Suggestion(db.Model):
         }
         if self.type == "gift":
             data["shopping_links"] = shopping_links(self.title)
+            data["planned_gift_id"] = self.planned_gift.id if self.planned_gift else None
         return data
 
 

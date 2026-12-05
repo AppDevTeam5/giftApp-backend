@@ -685,4 +685,4 @@ Body `{"status": "saved"}` or `{"status": "dismissed"}`. `200` is the suggestion
 
 ### `POST /api/suggestions/<id>/to-gift/`
 
-Creates a gift with status `idea`. The gift `url` is the Amazon search link. `201` is the gift object. An event suggestion is 400 `This suggestion is not for a contact`.
+Creates a gift with status `idea`. The gift `url` is the Amazon search link. A new conversion returns `201`. Repeating it returns the existing gift with `200`. Gift suggestions with a converted gift expose the `planned_gift_id`. An event suggestion is 400 `This suggestion is not for a contact`.
